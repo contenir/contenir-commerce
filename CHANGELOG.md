@@ -6,7 +6,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased] - 2026-10-19
 
-Partial refunds; shipping statuses, dispatch details and status events. See "After 2.0.0-RC3" in
+Partial refunds; shipping statuses, dispatch details, status and refund events. See "After 2.0.0-RC3" in
 [UPGRADE-2.0.md](UPGRADE-2.0.md).
 
 ### Added
@@ -33,6 +33,10 @@ Partial refunds; shipping statuses, dispatch details and status events. See "Aft
   `Event\NullEventDispatcher`, used when the container has no dispatcher. `CompletionService` and
   `FulfilmentService` take the dispatcher as an optional last constructor argument. Requires
   `psr/event-dispatcher` 1.x.
+- `Order\Event\RefundRecorded` (`order`, `amount`, `full`, `at`), dispatched through the same dispatcher after every
+  refund is saved: each `refundOrder()`, partial or not, a `cancelOrder()` that refunds, and the refunds completion
+  issues for a lost race or a payment on a cancelled order. Where the status changes too, `OrderStatusChanged` comes
+  first.
 
 - `AbstractOrderEntity::$refundedAmount` (the `refunded_amount` column, in cents) and `getRefundedAmount(): Money`:
   how much of the order has been refunded so far. **The `commerce_order` table needs the new column** (MySQL):

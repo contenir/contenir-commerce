@@ -11,6 +11,7 @@ use Contenir\Commerce\Exception\PaymentFailedException;
 use Contenir\Commerce\Model\Entity\AbstractOrderEntity;
 use Contenir\Commerce\Money\Money;
 use Contenir\Commerce\Order\Event\OrderStatusChanged;
+use Contenir\Commerce\Order\Event\RefundRecorded;
 use Contenir\Commerce\Payment\PaymentGatewayInterface;
 use Contenir\Db\Model\Exception\ExceptionInterface as DbModelException;
 use DateTimeImmutable;
@@ -22,7 +23,8 @@ use function trim;
  * The back-office steps staff take in the CMS: processing, dispatch,
  * delivery, pickup, collection, refunds and cancellation. Each step that
  * moves an order to another status dispatches OrderStatusChanged once the
- * order is saved.
+ * order is saved, and each step that refunds money dispatches
+ * RefundRecorded.
  *
  * @api
  */
@@ -47,9 +49,10 @@ final readonly class FulfilmentService
      *
      * A paid or processing order is first refunded what is left of its
      * total through the payment provider, and is cancelled with
-     * refundedAmount at the total and refundedAt set. An order awaiting
-     * pickup is cancelled without a refund, as before the shipping
-     * statuses. A dispatched order cannot be cancelled, only refunded.
+     * refundedAmount at the total and refundedAt set; RefundRecorded
+     * follows OrderStatusChanged. An order awaiting pickup is cancelled
+     * without a refund, as before the shipping statuses. A dispatched order
+     * cannot be cancelled, only refunded.
      *
      * If the provider cannot be reached, the order is left as it was and the
      * exception propagates, so that cancelling can be retried.
@@ -65,9 +68,7 @@ final readonly class FulfilmentService
         $next      = $from->transitionTo(OrderStatus::Cancelled);
         $refund    = OrderStatus::Paid === $from || OrderStatus::Processing === $from;
         $sessionId = $order->stripeCheckoutSessionId;
-        if ($refund) {
-            $this->refunder->refundStaff($order, null);
-        }
+        $refunded  = $refund ? $this->refunder->refundStaff($order, null) : null;
 
         if (OrderStatus::Pending === $from && null !== $sessionId) {
             $this->gateway->expireCheckoutSession($sessionId);
@@ -78,6 +79,9 @@ final readonly class FulfilmentService
         $order->cancelledAt = $now;
         $order->refundedAt  = $refund ? $now : $order->refundedAt;
         $this->saveMoved($order, $from, $now);
+        if (null !== $refunded) {
+            $this->events->dispatch(new RefundRecorded($order, $refunded, full: true, at: $now));
+        }
     }
 
     /**
@@ -161,8 +165,9 @@ final readonly class FulfilmentService
      *
      * The idempotency key is derived from the payment, the amount refunded
      * before and this refund, so a retry after the order failed to save
-     * refunds once. Only the refund that moves the order to refunded
-     * dispatches OrderStatusChanged.
+     * refunds once. Every refund dispatches RefundRecorded once the order
+     * is saved; the one that moves the order to refunded dispatches
+     * OrderStatusChanged before it.
      *
      * @throws PaymentFailedException When the order has no payment or the provider refuses the refund.
      * @throws InvalidTransitionException When the order cannot be refunded.
@@ -172,20 +177,23 @@ final readonly class FulfilmentService
     public function refundOrder(AbstractOrderEntity $order, ?Money $amount = null): void
     {
         $this->refunder->paymentIntentOf($order);
-        $from = $order->status;
-        $next = $from->transitionTo(OrderStatus::Refunded);
-        $done = $this->refunder->refundStaff($order, $amount);
-        $now  = $this->store->now();
-        if (! $done) {
-            $order->updated = $now;
-            $this->store->save($order);
-
-            return;
+        $from     = $order->status;
+        $next     = $from->transitionTo(OrderStatus::Refunded);
+        $refunded = $this->refunder->refundStaff($order, $amount);
+        $full     = $order->getRefundedAmount()->equals($order->getTotal());
+        $now      = $this->store->now();
+        if ($full) {
+            $order->status     = $next;
+            $order->refundedAt = $now;
+            $this->saveMoved($order, $from, $now);
         }
 
-        $order->status     = $next;
-        $order->refundedAt = $now;
-        $this->saveMoved($order, $from, $now);
+        if (! $full) {
+            $order->updated = $now;
+            $this->store->save($order);
+        }
+
+        $this->events->dispatch(new RefundRecorded($order, $refunded, $full, $now));
     }
 
     /**

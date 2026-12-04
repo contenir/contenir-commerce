@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Contenir\Commerce\Tests\TestAsset\Event;
 
 use Contenir\Commerce\Order\Event\OrderStatusChanged;
+use Contenir\Commerce\Order\Event\RefundRecorded;
 use Override;
 use Psr\EventDispatcher\EventDispatcherInterface;
 
@@ -30,17 +31,29 @@ final class RecordingEventDispatcher implements EventDispatcherInterface
     }
 
     /**
-     * Each recorded status change as "from -> to @ time", for compact
-     * assertions.
+     * Each recorded status change as "from -> to @ time" and each refund as
+     * "refund cents full|partial @ time", for compact assertions.
      *
      * @return list<string>
      */
     public function moves(): array
     {
         return array_map(
-            static fn(object $event): string => $event instanceof OrderStatusChanged
-                ? sprintf('%s -> %s @ %s', $event->from->value, $event->to->value, $event->at->format('Y-m-d H:i:s'))
-                : $event::class,
+            static fn(object $event): string => match (true) {
+                $event instanceof OrderStatusChanged => sprintf(
+                    '%s -> %s @ %s',
+                    $event->from->value,
+                    $event->to->value,
+                    $event->at->format('Y-m-d H:i:s'),
+                ),
+                $event instanceof RefundRecorded => sprintf(
+                    'refund %d %s @ %s',
+                    $event->amount->amount,
+                    $event->full ? 'full' : 'partial',
+                    $event->at->format('Y-m-d H:i:s'),
+                ),
+                default => $event::class,
+            },
             $this->events,
         );
     }

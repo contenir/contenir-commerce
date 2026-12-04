@@ -16,7 +16,7 @@
 | `SystemClock` (alias `Psr\Clock\ClockInterface`) | invokable |
 
 `CompletionServiceFactory` and `FulfilmentServiceFactory` also take `Psr\EventDispatcher\EventDispatcherInterface`
-when the container has it (see [status events](#status-events)); the package does not register one.
+when the container has it (see [events](#events)); the package does not register one.
 
 `Contenir\Commerce\Module::getConfig()` returns the same services under `service_manager` for laminas-mvc.
 
@@ -29,10 +29,11 @@ container services.
 Override any service in your own `dependencies` (or `service_manager`). To use your application's clock, alias
 `Psr\Clock\ClockInterface` to it; every time the package records comes from that service.
 
-### Status events
+### Events
 
-The order services dispatch `Order\Event\OrderStatusChanged` after every status change (see
-[orders](orders.md#status-events)) through the container's PSR-14 `EventDispatcherInterface` service. Register any
+The order services dispatch `Order\Event\OrderStatusChanged` after every status change and
+`Order\Event\RefundRecorded` after every refund (see [orders](orders.md#events)) through the container's PSR-14
+`EventDispatcherInterface` service. Register any
 PSR-14 dispatcher under that name to receive them:
 
 ```php

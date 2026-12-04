@@ -35,10 +35,10 @@ beside the status wherever staff see a partly refunded order. See [docs/orders.m
 Code of your own that matches over every `OrderStatus` case (labels, badges, filters) needs arms for the new cases.
 If your `commerce_order.status` column is an `enum` rather than a string, add the new values (below).
 
-### Status events
+### Events
 
-`CompletionService` and `FulfilmentService` dispatch `Order\Event\OrderStatusChanged` through the PSR-14
-`EventDispatcherInterface` after every status change. The factories take the dispatcher from the container when it has
+`CompletionService` and `FulfilmentService` dispatch `Order\Event\OrderStatusChanged` after every status change, and
+`Order\Event\RefundRecorded` after every refund, through the PSR-14 `EventDispatcherInterface`. The factories take the dispatcher from the container when it has
 one and use `Event\NullEventDispatcher` otherwise, so a site that does not listen needs no change. If you construct
 either service yourself, the dispatcher is an optional last argument:
 
@@ -47,7 +47,7 @@ new CompletionService($store, $inventory, $refunder, $gateway, $dispatcher);
 new FulfilmentService($store, $refunder, $gateway, $dispatcher);
 ```
 
-See [docs/orders.md](docs/orders.md#status-events) for which steps dispatch what.
+See [docs/orders.md](docs/orders.md#events) for which steps dispatch what.
 
 ### Cancelling a paid order refunds it
 

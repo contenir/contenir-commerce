@@ -158,7 +158,9 @@ transaction and returns the deleted order. A pending order was never paid and ho
 Stripe is not called and no event is dispatched. An order that is no longer pending, or a session with no order,
 returns null and is left alone.
 
-## Status events
+## Events
+
+### Status changes
 
 After an order moves to another status and is saved, the service that moved it dispatches
 `Order\Event\OrderStatusChanged` through the PSR-14 `EventDispatcherInterface`:
@@ -175,15 +177,43 @@ After an order moves to another status and is saved, the service that moved it d
 | `completeFromCheckoutSession()`, `Completed` | `pending` → `paid`, once: retries and revisits report `AlreadyCompleted` and dispatch nothing |
 | `completeFromCheckoutSession()`, `RefundedRace` | `pending` → `refunded`, one event (the order never stays `paid`) |
 | `markProcessing()`, `markDispatched()`, `markDelivered()`, `markAwaitingPickup()`, `markCollected()`, `cancelOrder()` | From the old status to the new one |
-| `refundOrder()` | Only the refund that moves the order to `refunded`; a partial refund keeps the status and dispatches nothing |
-| `completeFromCheckoutSession()`, any other outcome; `expireCheckout()` | Nothing |
+| `refundOrder()` | Only the refund that moves the order to `refunded`; a partial refund keeps the status and dispatches no status change (it dispatches `RefundRecorded`, below) |
+| `completeFromCheckoutSession()`, any other outcome; `expireCheckout()` | No status change |
 
-Listen for it to send the buyer's emails or record the order's timeline. The order is already saved when the event is
-dispatched, so a listener that throws does not undo the move; the exception reaches the caller, and a retry of the
-step finds the order already moved and dispatches nothing. Catch and log failures in the listener (an email that
-cannot be sent, say). Without an
-`EventDispatcherInterface` service in the container, the services use `Event\NullEventDispatcher`, which calls no
-listener (see [configuration](configuration.md#status-events)).
+### Refunds recorded
+
+After a refund, in part or in full, has been added to an order's `refundedAmount` and saved, the service that made it
+dispatches `Order\Event\RefundRecorded`:
+
+| Property | Holds |
+| --- | --- |
+| `order` | The `AbstractOrderEntity`, as saved |
+| `amount` | The `Money` this refund added to `refundedAmount` (not the running total, which is `order->getRefundedAmount()`) |
+| `full` | `true` when the order's refunds now add up to its total, also for the refund that settles what earlier ones left; `false` for a partial refund |
+| `at` | When it was recorded (a `DateTimeImmutable` from the clock, the time written to `updated`) |
+
+| Step | Event |
+| --- | --- |
+| `refundOrder()` | Every refund |
+| `cancelOrder()` on a `paid` or `processing` order | What was left of the total, `full` |
+| `completeFromCheckoutSession()`, `RefundedRace` | The total, `full` |
+| `completeFromCheckoutSession()`, the call that refunds a payment on a `cancelled` order (`RefundedCancelled`) | What was left of the total, `full`; later calls dispatch nothing |
+| `cancelOrder()` on a `pending` or `awaiting_pickup` order; `expireCheckout()` | Nothing |
+
+When a refund also moves the order (a closing `refundOrder()`, a cancel that refunds, a lost race),
+`OrderStatusChanged` is dispatched first and `RefundRecorded` after it. Send refund emails from `RefundRecorded` only,
+or the buyer gets two. A payment on a cancelled order changes no status, so it dispatches `RefundRecorded` alone. If
+the webhook and the thank-you page settle such an order at the same instant, the provider refunds once but each may
+dispatch the event.
+
+### Listening
+
+Listen to send the buyer's emails or record the order's timeline. The order is already saved when an event is
+dispatched, so a listener that throws does not undo the move or the refund; the exception reaches the caller, and any
+event that would have followed is not dispatched. Retrying a step that moved the order dispatches nothing more, but
+submitting a partial refund again is a second refund. Catch and log failures in the listener (an email that cannot be
+sent, say). Without an `EventDispatcherInterface` service in the container, the services use
+`Event\NullEventDispatcher`, which calls no listener (see [configuration](configuration.md#events)).
 
 ## Results
 

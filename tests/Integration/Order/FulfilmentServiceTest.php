@@ -9,6 +9,7 @@ use Contenir\Commerce\Exception\InvalidTransitionException;
 use Contenir\Commerce\Exception\PaymentFailedException;
 use Contenir\Commerce\Money\Money;
 use Contenir\Commerce\Order\CompletionOutcome;
+use Contenir\Commerce\Order\Event\RefundRecorded;
 use Contenir\Commerce\Order\OrderStatus;
 use Contenir\Commerce\Payment\CheckoutSession;
 use Contenir\Commerce\Tests\TestAsset\Factory\CommerceFactory;
@@ -41,6 +42,17 @@ final class FulfilmentServiceTest extends TestCase
         return [
             'paid'       => [OrderStatus::Paid],
             'processing' => [OrderStatus::Processing],
+        ];
+    }
+
+    /**
+     * @return array<string, array{?int}>
+     */
+    public static function closingRefundProvider(): array
+    {
+        return [
+            'what is left, without an amount' => [null],
+            'what is left, as an amount'      => [233_000],
         ];
     }
 
@@ -177,6 +189,22 @@ final class FulfilmentServiceTest extends TestCase
 
     #[DataProvider('refundableStatusProvider')]
     #[Test]
+    public function aPartialRefundIsReportedWithItsAmountAndNoStatusChange(OrderStatus $status): void
+    {
+        $order         = $this->paidOrder();
+        $order->status = $status;
+        $this->clock->moveTo('2026-08-25 15:00:00');
+
+        $this->fulfilment->refundOrder($order, Money::fromCents(50_000));
+
+        static::assertSame(['refund 50000 partial @ 2026-08-25 15:00:00'], array_slice(
+            $this->events->moves(),
+            offset: 1,
+        ));
+    }
+
+    #[DataProvider('refundableStatusProvider')]
+    #[Test]
     public function aPartialRefundKeepsTheStatusAndRecordsTheAmountRefunded(OrderStatus $status): void
     {
         $order         = $this->paidOrder();
@@ -205,25 +233,6 @@ final class FulfilmentServiceTest extends TestCase
                 $this->orderRow(['status', 'refunded_amount', 'refunded_at', 'updated']),
                 $this->variantStock(1),
             ],
-        );
-    }
-
-    #[Test]
-    public function aPartialRefundTellsTheListenersNothingAndTheClosingRefundDoes(): void
-    {
-        $order = $this->paidOrder();
-        $this->fulfilment->refundOrder($order, Money::fromCents(50_000));
-        $partial = $this->events->moves();
-        $this->clock->moveTo('2026-08-23 16:00:00');
-
-        $this->fulfilment->refundOrder($order);
-
-        static::assertSame(
-            [
-                ['pending -> paid @ 2026-08-20 10:00:00'],
-                ['pending -> paid @ 2026-08-20 10:00:00', 'paid -> refunded @ 2026-08-23 16:00:00'],
-            ],
-            [$partial, $this->events->moves()],
         );
     }
 
@@ -263,6 +272,36 @@ final class FulfilmentServiceTest extends TestCase
                 ['Order cannot move from "pending" to "refunded"', []],
                 [$e->getMessage(), $this->gateway->refunds],
             );
+        }
+    }
+
+    #[Test]
+    public function aRefundOfTheWholeTotalIsReportedAsFull(): void
+    {
+        $order = $this->paidOrder();
+
+        $this->fulfilment->refundOrder($order);
+
+        $event = $this->events->events[2] ?? null;
+        static::assertSame(
+            [$order, 283_000, true, '2026-08-20 10:00:00'],
+            $event instanceof RefundRecorded
+                ? [$event->order, $event->amount->amount, $event->full, $event->at->format('Y-m-d H:i:s')]
+                : [],
+        );
+    }
+
+    #[Test]
+    public function aRefundTheProviderRefusesIsNotReported(): void
+    {
+        $order = $this->paidOrder();
+        $this->gateway->failRefunds();
+
+        try {
+            $this->fulfilment->refundOrder($order, Money::fromCents(50_000));
+            static::fail('Expected PaymentFailedException');
+        } catch (PaymentFailedException) {
+            static::assertSame(['pending -> paid @ 2026-08-20 10:00:00'], $this->events->moves());
         }
     }
 
@@ -341,10 +380,12 @@ final class FulfilmentServiceTest extends TestCase
                     'contenir-commerce-staff-refund-pi_fake_1-0-50000',
                 ],
                 ['status' => 'paid', 'refunded_amount' => 50_000],
+                ['pending -> paid @ 2026-08-20 10:00:00', 'refund 50000 partial @ 2026-08-20 10:00:00'],
             ],
             [
                 array_map(static fn(array $refund): ?string => $refund['idempotencyKey'], $this->gateway->refunds),
                 $this->orderRow(['status', 'refunded_amount']),
+                $this->events->moves(),
             ],
         );
     }
@@ -368,12 +409,14 @@ final class FulfilmentServiceTest extends TestCase
                     'idempotencyKey'  => 'contenir-commerce-cancelled-refund-pi_paid_first',
                 ]],
                 'cancelled',
+                ['pending -> cancelled @ 2026-08-20 10:00:00', 'refund 283000 full @ 2026-08-20 10:00:00'],
             ],
             [
                 $this->gateway->expirations,
                 $result->outcome,
                 $this->gateway->refunds,
                 $this->orderRow(['status'])['status'],
+                $this->events->moves(),
             ],
         );
     }
@@ -436,11 +479,13 @@ final class FulfilmentServiceTest extends TestCase
                     'refunded_at'     => null,
                     'cancelled_at'    => '2026-08-21 12:00:00',
                 ],
+                ['awaiting_pickup -> cancelled @ 2026-08-21 12:00:00'],
             ],
             [
                 $this->gateway->refunds,
                 $this->gateway->expirations,
                 $this->orderRow(['status', 'refunded_amount', 'refunded_at', 'cancelled_at']),
+                array_slice($this->events->moves(), offset: 2),
             ],
         );
     }
@@ -471,7 +516,10 @@ final class FulfilmentServiceTest extends TestCase
                     'cancelled_at'    => '2026-08-21 12:00:00',
                     'updated'         => '2026-08-21 12:00:00',
                 ],
-                ["{$status->value} -> cancelled @ 2026-08-21 12:00:00"],
+                [
+                    "{$status->value} -> cancelled @ 2026-08-21 12:00:00",
+                    'refund 283000 full @ 2026-08-21 12:00:00',
+                ],
             ],
             [
                 $this->gateway->expirations,
@@ -506,8 +554,13 @@ final class FulfilmentServiceTest extends TestCase
             [
                 'contenir-commerce-staff-refund-pi_fake_1-50000-233000',
                 ['status' => 'cancelled', 'refunded_amount' => 283_000],
+                ['paid -> cancelled @ 2026-08-20 10:00:00', 'refund 233000 full @ 2026-08-20 10:00:00'],
             ],
-            [$this->gateway->refunds[1]['idempotencyKey'], $this->orderRow(['status', 'refunded_amount'])],
+            [
+                $this->gateway->refunds[1]['idempotencyKey'],
+                $this->orderRow(['status', 'refunded_amount']),
+                array_slice($this->events->moves(), offset: 2),
+            ],
         );
     }
 
@@ -600,6 +653,22 @@ final class FulfilmentServiceTest extends TestCase
                 ['status' => 'refunded', 'refunded_amount' => 283_000, 'refunded_at' => '2026-08-27 11:00:00'],
             ],
             [$this->gateway->refunds[1], $this->orderRow(['status', 'refunded_amount', 'refunded_at'])],
+        );
+    }
+
+    #[DataProvider('closingRefundProvider')]
+    #[Test]
+    public function theClosingRefundReportsTheStatusChangeAndThenOnlyWhatItRefunded(?int $closing): void
+    {
+        $order = $this->paidOrder();
+        $this->fulfilment->refundOrder($order, Money::fromCents(50_000));
+        $this->clock->moveTo('2026-08-23 16:00:00');
+
+        $this->fulfilment->refundOrder($order, null === $closing ? null : Money::fromCents($closing));
+
+        static::assertSame(
+            ['paid -> refunded @ 2026-08-23 16:00:00', 'refund 233000 full @ 2026-08-23 16:00:00'],
+            array_slice($this->events->moves(), offset: 2),
         );
     }
 

@@ -11,7 +11,8 @@ The commerce domain for [Contenir](https://github.com/contenir) sites, built on
 - **orders** and their lifecycle (`CheckoutService`, `CompletionService`, `FulfilmentService`, and the `OrderManager`
   façade over them; `OrderStatus`): pending, paid, then processing, dispatched (with an optional carrier and tracking
   number) and delivered for shipped orders, or awaiting pickup and collected for pickup, and refunded and cancelled,
-  with every transition enforced and a PSR-14 `OrderStatusChanged` event after each one;
+  with every transition enforced, a PSR-14 `OrderStatusChanged` event after each one and a `RefundRecorded` event
+  after each refund, partial or full;
 - **items** and their **variants**: anything a site sells (an artwork, a print size, a treatment), each variant with
   its own price and stock. Availability is checked when an order is created and when checkout begins, prices are
   checked against the stored variant, and stock is claimed atomically when payment completes, so the last unit sells
@@ -136,6 +137,7 @@ for columns of your own, [docs/entities.md](docs/entities.md).
 | `Order\CheckoutService`, `Order\CompletionService`, `Order\FulfilmentService` | The same steps, split by who takes them; the shipping steps (processing, dispatch, delivery) are on `FulfilmentService` |
 | `Order\OrderStatus` | The lifecycle and its allowed transitions |
 | `Order\Event\OrderStatusChanged` | The PSR-14 event dispatched after every status change |
+| `Order\Event\RefundRecorded` | The PSR-14 event dispatched after every refund, with its amount and whether the order is now refunded in full |
 | `Event\NullEventDispatcher` | The dispatcher used when the container has no `EventDispatcherInterface` |
 | `Order\CompletionOutcome`, `Order\CompletionResult` | What completing a checkout session did |
 | `Order\PurchaseItem`, `Order\CustomerDetails` | Inputs to `createPendingOrder()` |

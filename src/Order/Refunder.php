@@ -56,7 +56,7 @@ final readonly class Refunder
     /**
      * Refunds $amount of the payment (null: what is left of the total) and
      * adds it to the order's refunded amount, without saving the order.
-     * Returns whether the order's refunds now add up to its total.
+     * Returns the amount refunded.
      *
      * The idempotency key is derived from the payment, the amount refunded
      * before and this refund, so a retry after the order failed to save
@@ -65,7 +65,7 @@ final readonly class Refunder
      * @throws PaymentFailedException When the order has no payment or the provider refuses the refund.
      * @throws InvalidArgumentException When the amount is more than is left to refund, or the stored amounts are invalid.
      */
-    public function refundStaff(AbstractOrderEntity $order, ?Money $amount): bool
+    public function refundStaff(AbstractOrderEntity $order, ?Money $amount): Money
     {
         $paymentIntentId = $this->paymentIntentOf($order);
         $total           = $order->getTotal();
@@ -90,6 +90,6 @@ final readonly class Refunder
 
         $order->refundedAmount = $refunded->amount + $refund->amount;
 
-        return $refund->equals($left);
+        return $refund;
     }
 }

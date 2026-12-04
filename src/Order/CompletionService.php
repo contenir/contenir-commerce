@@ -11,6 +11,7 @@ use Contenir\Commerce\Exception\OrderNotFoundException;
 use Contenir\Commerce\Exception\PaymentFailedException;
 use Contenir\Commerce\Model\Entity\AbstractOrderEntity;
 use Contenir\Commerce\Order\Event\OrderStatusChanged;
+use Contenir\Commerce\Order\Event\RefundRecorded;
 use Contenir\Commerce\Payment\CheckoutSession;
 use Contenir\Commerce\Payment\PaymentGatewayInterface;
 use Contenir\Db\Model\Exception\ExceptionInterface as DbModelException;
@@ -33,7 +34,9 @@ use Throwable;
  *
  * Once a completion has moved an order and committed, OrderStatusChanged
  * is dispatched: pending to paid, or pending to refunded when the payment
- * lost the race for the last of an item.
+ * lost the race for the last of an item. The refunds it issues, for a lost
+ * race and for a payment on a cancelled order, dispatch RefundRecorded once
+ * saved.
  *
  * @api
  */
@@ -167,9 +170,9 @@ final readonly class CompletionService
      * First completed payment wins: this payment arrived second for at least
      * one item, so refund it in full and close the order as paid-then-refunded.
      *
-     * The order is re-read first: if another completion of the same order
-     * (the webhook and the thank-you page at once) settled it meanwhile, its
-     * claim is what this one lost to, and nothing is refunded.
+     * The order is re-read first: if it is no longer pending (the webhook and
+     * the thank-you page completing it at once, say), nothing is refunded
+     * here and null is returned.
      *
      * @param list<string> $lost
      *
@@ -182,10 +185,10 @@ final readonly class CompletionService
         CheckoutSession $session,
         array $lost,
         DateTimeImmutable $now,
-    ): CompletionResult {
+    ): ?CompletionResult {
         $this->store->refresh($order);
         if (OrderStatus::Pending !== $order->status) {
-            return $this->settleSettled($order, $session->id);
+            return null;
         }
 
         $order->stripePaymentIntentId = $session->paymentIntentId;
@@ -204,7 +207,7 @@ final readonly class CompletionService
     /**
      * A cancelled order whose session was paid after all (the order was
      * cancelled while the buyer was paying) is refunded in full and stays
-     * cancelled.
+     * cancelled. The listeners are told of the refund once it is saved.
      *
      * @throws PaymentFailedException
      * @throws DbModelException
@@ -221,6 +224,7 @@ final readonly class CompletionService
         }
 
         $order->stripePaymentIntentId = $session->paymentIntentId;
+        $left                         = $order->getTotal()->subtract($order->getRefundedAmount());
         $this->refunder->refundInFull($order, 'cancelled');
 
         $now                   = $this->store->now();
@@ -229,13 +233,16 @@ final readonly class CompletionService
         $order->refundedAt     = $now;
         $order->updated        = $now;
         $this->store->save($order);
+        $this->events->dispatch(new RefundRecorded($order, $left, full: true, at: $now));
 
         return new CompletionResult($order, CompletionOutcome::RefundedCancelled);
     }
 
     /**
      * Refunds a payment that lost the race for an item, in its own
-     * transaction, and tells the listeners when the order moved.
+     * transaction, and tells the listeners once it has committed. An order
+     * that was settled meanwhile is handled as any settled order, outside
+     * that transaction, so that no event is dispatched before its commit.
      *
      * @param list<string> $lost
      *
@@ -253,11 +260,14 @@ final readonly class CompletionService
              * @throws InvalidTransitionException
              * @throws DbModelException
              */
-            fn(): CompletionResult => $this->refundRace($order, $session, $lost, $now),
+            fn(): ?CompletionResult => $this->refundRace($order, $session, $lost, $now),
         );
-        if (CompletionOutcome::RefundedRace === $result->outcome) {
-            $this->dispatchMoved($order, OrderStatus::Pending, $now);
+        if (null === $result) {
+            return $this->settleSettled($order, $session->id);
         }
+
+        $this->dispatchMoved($order, OrderStatus::Pending, $now);
+        $this->events->dispatch(new RefundRecorded($order, $order->getTotal(), full: true, at: $now));
 
         return $result;
     }
