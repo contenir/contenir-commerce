@@ -4,7 +4,9 @@
 and the `v0.*` tags under the old name, `contenir/commerce`.
 
 From 0.2 to 2.0.0-RC2 the database tables and columns are unchanged. 2.0.0-RC3 replaces the gallery's artworks with
-items and variants, and renames the order tables, and after RC3 `commerce_order` gains `refunded_amount`: see below.
+items and variants, and renames the order tables, and after RC3 `commerce_order` gains `refunded_amount`, the
+delivery address and the shipping charge, `item_variant` gains its shipping class, and the rate table's four tables
+are new: see below.
 
 ## After 2.0.0-RC3
 
@@ -28,6 +30,94 @@ UPDATE commerce_order SET refunded_amount = total WHERE refunded_at IS NOT NULL;
 `refunded_at` is set on every order the package has refunded: `refunded` ones, and `cancelled` ones whose late
 payment was refunded. An order refunded in part before this change was moved to `refunded` and is recorded as
 refunded in full; check Stripe for any you know were refunded in part.
+
+### Shipping
+
+An order can now be shipped: `createPendingOrder($items, $customer, $deliveryAddress)` records a `DeliveryAddress` and
+a shipping charge priced by `ShippingRateInterface`, and includes the charge in the total and the GST. Orders created
+without an address behave as before. See [docs/shipping.md](docs/shipping.md).
+
+- **Database.** The order and variant entities map new columns, so add them before deploying, even if the site does
+  not ship. Create the rate table's tables too: the container's `CheckoutService` is built with the rate table, which
+  reads them for orders with a delivery address. Every new order column is nullable or defaults to 0, so existing
+  orders are unchanged (not shipped, no charge). MySQL:
+
+  ```sql
+  CREATE TABLE shipping_zone (
+    shipping_zone_id int unsigned NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    name varchar(255) NOT NULL,
+    sequence int NOT NULL DEFAULT 0,
+    created datetime DEFAULT CURRENT_TIMESTAMP,
+    updated datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+  );
+
+  CREATE TABLE shipping_zone_country (
+    shipping_zone_country_id int unsigned NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    shipping_zone_id int unsigned NOT NULL,
+    country_code char(2) NOT NULL,
+    UNIQUE KEY country_code (country_code),
+    KEY shipping_zone_id (shipping_zone_id),
+    FOREIGN KEY (shipping_zone_id) REFERENCES shipping_zone (shipping_zone_id) ON DELETE CASCADE ON UPDATE CASCADE
+  );
+
+  CREATE TABLE shipping_class (
+    shipping_class_id int unsigned NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    name varchar(255) NOT NULL,
+    weight int unsigned DEFAULT NULL,
+    height int unsigned DEFAULT NULL,
+    width int unsigned DEFAULT NULL,
+    depth int unsigned DEFAULT NULL,
+    sequence int NOT NULL DEFAULT 0,
+    created datetime DEFAULT CURRENT_TIMESTAMP,
+    updated datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+  );
+
+  CREATE TABLE shipping_rate (
+    shipping_rate_id int unsigned NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    shipping_class_id int unsigned NOT NULL,
+    shipping_zone_id int unsigned NOT NULL,
+    first_item int unsigned NOT NULL DEFAULT 0,
+    each_additional int unsigned NOT NULL DEFAULT 0,
+    created datetime DEFAULT CURRENT_TIMESTAMP,
+    updated datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY shipping_class_zone (shipping_class_id, shipping_zone_id),
+    KEY shipping_zone_id (shipping_zone_id),
+    FOREIGN KEY (shipping_class_id) REFERENCES shipping_class (shipping_class_id) ON DELETE CASCADE ON UPDATE CASCADE,
+    FOREIGN KEY (shipping_zone_id) REFERENCES shipping_zone (shipping_zone_id) ON DELETE CASCADE ON UPDATE CASCADE
+  );
+
+  ALTER TABLE item_variant
+    ADD shipping_class_id int unsigned DEFAULT NULL AFTER stock,
+    ADD KEY shipping_class_id (shipping_class_id),
+    ADD FOREIGN KEY (shipping_class_id) REFERENCES shipping_class (shipping_class_id) ON DELETE SET NULL ON UPDATE CASCADE;
+
+  ALTER TABLE commerce_order
+    ADD delivery_name varchar(255) DEFAULT NULL AFTER customer_phone,
+    ADD delivery_address_1 varchar(255) DEFAULT NULL AFTER delivery_name,
+    ADD delivery_address_2 varchar(255) DEFAULT NULL AFTER delivery_address_1,
+    ADD delivery_suburb varchar(255) DEFAULT NULL AFTER delivery_address_2,
+    ADD delivery_state varchar(255) DEFAULT NULL AFTER delivery_suburb,
+    ADD delivery_postcode varchar(32) DEFAULT NULL AFTER delivery_state,
+    ADD delivery_country char(2) DEFAULT NULL AFTER delivery_postcode,
+    ADD shipping_charge int unsigned NOT NULL DEFAULT 0 AFTER total;
+  ```
+
+  Then fill the zones, their countries, the classes and the rates, and set each shipped variant's
+  `shipping_class_id`. A variant without a class, a class without a rate for a zone, or a country in no zone cannot be
+  shipped: `createPendingOrder()` with an address throws `UnshippableException`.
+- **Constructing `CheckoutService` yourself.** It takes a sixth argument, the `ShippingRateInterface`:
+
+  ```php
+  new CheckoutService($store, $inventory, new PurchaseItemCheck(), $gateway, $settings, $container->get(ShippingRateInterface::class));
+  ```
+
+  Sites that take it (or `OrderManager`) from the container need no change.
+- **Custom payment gateways.** `CheckoutRequest` has a new last property, `?ShippingOption $shipping`: the shipping
+  charge of a shipped order, which `CheckoutService` sets (to $0 when shipping is free). A gateway must collect it as
+  well as the line items, or the payment falls short of the order's total. `StripeGateway` sends it as a fixed-amount
+  shipping option.
+- **Your own shipping rules.** Register a factory for `Contenir\Commerce\Shipping\ShippingRateInterface` returning your
+  implementation; it must throw `UnshippableException` rather than price an item it cannot ship at $0.
 
 ## From 2.0.0-RC2 to 2.0.0-RC3
 

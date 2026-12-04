@@ -11,7 +11,11 @@ Each table has an abstract base class holding its columns and behaviour, and a f
 | `commerce_order_item` | `AbstractOrderItemEntity` | `OrderItemEntity` | `OrderItemRepository` | `order_item_entity` |
 | `email_log` | `AbstractEmailLogEntity` | `EmailLogEntity` | `EmailLogRepository` | `email_log_entity` |
 
-All in `Contenir\Commerce\Model\Entity`; the keys are under `contenir_commerce`. The columns of each table are listed
+All in `Contenir\Commerce\Model\Entity`; the keys are under `contenir_commerce`.
+
+The rate table's entities (`ShippingZoneEntity`, `ShippingZoneCountryEntity`, `ShippingClassEntity`,
+`ShippingRateEntity`, on `shipping_zone`, `shipping_zone_country`, `shipping_class` and `shipping_rate`) are final and
+have no config key; see [shipping](shipping.md#the-rate-table). The columns of each table are listed
 in [items](items.md), [the email log](email-log.md) and, for orders and their lines, the entity tables of
 [UPGRADE-2.0.md](../UPGRADE-2.0.md#entities).
 

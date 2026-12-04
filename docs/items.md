@@ -43,11 +43,13 @@ elsewhere, such as on a CMS page, or leave the column null to skip the check.
 | `sku` | `sku` | `?string` |
 | `price` | `price` | `int` cents, tax-inclusive, per unit |
 | `stock` | `stock` | `?int` units left to sell; null when not tracked |
+| `shippingClassId` | `shipping_class_id` | `?int`, the [shipping class](shipping.md#the-rate-table) the variant ships as; null for none |
 | `sequence` | `sequence` | `int`, display order, default 0 |
 | `created`, `updated` | same | `?DateTimeImmutable` |
 
 `getPrice()` returns the price as `Money`. `hasStock(int $quantity = 1)` is true while at least that many units
-remain, and always when stock is not tracked; `isStockTracked()` says which. A sold-out original is a variant with
+remain, and always when stock is not tracked; `isStockTracked()` says which. A variant without a shipping class cannot
+be shipped by the rate table: an order with a delivery address that includes it throws `UnshippableException`. A sold-out original is a variant with
 stock 0: it stays visible, so a site can show it with a "sold" badge.
 
 ## Repositories
