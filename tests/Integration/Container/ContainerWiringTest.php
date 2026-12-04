@@ -12,6 +12,10 @@ use Contenir\Commerce\Model\Repository\ItemRepository;
 use Contenir\Commerce\Model\Repository\ItemVariantRepository;
 use Contenir\Commerce\Model\Repository\OrderItemRepository;
 use Contenir\Commerce\Model\Repository\OrderRepository;
+use Contenir\Commerce\Model\Repository\ShippingClassRepository;
+use Contenir\Commerce\Model\Repository\ShippingRateRepository;
+use Contenir\Commerce\Model\Repository\ShippingZoneCountryRepository;
+use Contenir\Commerce\Model\Repository\ShippingZoneRepository;
 use Contenir\Commerce\Module;
 use Contenir\Commerce\Money\Money;
 use Contenir\Commerce\Order\CheckoutService;
@@ -25,7 +29,11 @@ use Contenir\Commerce\Order\PurchaseItem;
 use Contenir\Commerce\Payment\PaymentGatewayInterface;
 use Contenir\Commerce\Payment\StripeGateway;
 use Contenir\Commerce\Payment\UnconfiguredGateway;
+use Contenir\Commerce\Shipping\RateTableShipping;
+use Contenir\Commerce\Shipping\ShippingRateInterface;
+use Contenir\Commerce\Tests\TestAsset\Factory\CommerceFactory;
 use Contenir\Commerce\Tests\TestAsset\Payment\FakePaymentGateway;
+use Contenir\Commerce\Tests\Trait\RateTableTrait;
 use Contenir\Commerce\Tests\Trait\SqliteDatabaseTrait;
 use Contenir\Db\Model\ConfigProvider as DbModelConfigProvider;
 use Laminas\ServiceManager\ServiceManager;
@@ -46,10 +54,11 @@ use function array_merge_recursive;
 #[Group('integration')]
 final class ContainerWiringTest extends TestCase
 {
+    use RateTableTrait;
     use SqliteDatabaseTrait;
 
     /**
-     * @return array<string, array{class-string}>
+     * @return array<string, array{0: class-string, 1?: class-string}>
      */
     public static function serviceProvider(): array
     {
@@ -65,6 +74,11 @@ final class ContainerWiringTest extends TestCase
             'checkout service'   => [CheckoutService::class],
             'completion service' => [CompletionService::class],
             'fulfilment service' => [FulfilmentService::class],
+            'shipping zones'     => [ShippingZoneRepository::class],
+            'zone countries'     => [ShippingZoneCountryRepository::class],
+            'shipping classes'   => [ShippingClassRepository::class],
+            'shipping rates'     => [ShippingRateRepository::class],
+            'the rate table'     => [RateTableShipping::class, ShippingRateInterface::class],
         ];
     }
 
@@ -77,13 +91,14 @@ final class ContainerWiringTest extends TestCase
     }
 
     /**
-     * @param class-string $service
+     * @param class-string      $class
+     * @param class-string|null $service the service name, when it is not the class
      */
     #[DataProvider('serviceProvider')]
     #[Test]
-    public function everyServiceResolves(string $service): void
+    public function everyServiceResolves(string $class, ?string $service = null): void
     {
-        static::assertInstanceOf($service, $this->container([])->get($service));
+        static::assertInstanceOf($class, $this->container([])->get($service ?? $class));
     }
 
     #[Test]
@@ -142,6 +157,29 @@ final class ContainerWiringTest extends TestCase
             [
                 $manager->completeFromCheckoutSession('cs_fake_1')->outcome,
                 $this->column('item_variant', 'stock', 'item_variant_id', 1),
+            ],
+        );
+    }
+
+    #[Test]
+    public function theWiredOrderManagerPricesShippingFromTheRateTable(): void
+    {
+        $this->insertTote();
+        $this->seedRateTable();
+        $this->classify(1, 1);
+        $manager = $this->container([])->get(OrderManager::class);
+
+        $order = $manager->createPendingOrder(
+            [new PurchaseItem(1, 'Tote bag', Money::fromCents(3_500), 2)],
+            new CustomerDetails('Avery Buyer', 'avery@example.test'),
+            CommerceFactory::deliveryAddress('NZ'),
+        );
+
+        static::assertSame(
+            [4_500, 11_500],
+            [
+                $this->column('commerce_order', 'shipping_charge', 'order_id', $order->getId()),
+                $this->column('commerce_order', 'total', 'order_id', $order->getId()),
             ],
         );
     }

@@ -12,6 +12,7 @@ use Contenir\Commerce\Exception\OrderNotFoundException;
 use Contenir\Commerce\Exception\OverflowException;
 use Contenir\Commerce\Exception\PaymentFailedException;
 use Contenir\Commerce\Exception\PurchaseItemMismatchException;
+use Contenir\Commerce\Exception\UnshippableException;
 use Contenir\Commerce\Model\Entity\AbstractItemEntity;
 use Contenir\Commerce\Model\Entity\AbstractItemVariantEntity;
 use Contenir\Commerce\Model\Entity\AbstractOrderEntity;
@@ -20,6 +21,8 @@ use Contenir\Commerce\Payment\CheckoutLineItem;
 use Contenir\Commerce\Payment\CheckoutRequest;
 use Contenir\Commerce\Payment\CheckoutSession;
 use Contenir\Commerce\Payment\PaymentGatewayInterface;
+use Contenir\Commerce\Shipping\ShippingOption;
+use Contenir\Commerce\Shipping\ShippingRateInterface;
 use Contenir\Db\Model\Exception\ExceptionInterface as DbModelException;
 use Throwable;
 
@@ -34,18 +37,24 @@ use function sprintf;
  */
 final readonly class CheckoutService
 {
+    /**
+     * @mago-expect lint:excessive-parameter-list One collaborator per concern of creating and paying for an order.
+     */
     public function __construct(
         private OrderStore $store,
         private ItemInventory $inventory,
         private PurchaseItemCheck $itemCheck,
         private PaymentGatewayInterface $gateway,
         private CommerceSettings $settings,
+        private ShippingRateInterface $shipping,
     ) {}
 
     /**
      * Sends the buyer to the payment provider for a pending order that has
      * not started checkout yet. Each checkout attempt needs its own order,
-     * so that a payment through an older session can still be matched.
+     * so that a payment through an older session can still be matched. A
+     * shipped order (one with a delivery address) sends its shipping
+     * charge as the session's shipping line, even when it is free.
      *
      * @throws ItemUnavailableException When an item has sold out or been unlisted since the order was created.
      * @throws InvalidTransitionException When the order is not pending or checkout has already begun.
@@ -84,6 +93,9 @@ final readonly class CheckoutService
                 'order_ref' => $order->orderRef,
                 'order_id'  => (string) $order->getId(),
             ],
+            shipping: null === $order->deliveryCountry
+                ? null
+                : new ShippingOption(ShippingOption::DEFAULT_LABEL, $order->getShippingCharge()),
         ));
 
         $order->stripeCheckoutSessionId = $session->id;
@@ -102,17 +114,26 @@ final readonly class CheckoutService
      * (gstAmount) the configured rate. The order and its lines are written
      * in one transaction.
      *
+     * With a delivery address the order is shipped: the shipping rate
+     * prices the items for the address, and its first option's charge is
+     * recorded as the shipping charge and included in the total and the
+     * tax. Without one the order is not shipped and its charge is $0.
+     *
      * @param list<PurchaseItem> $items
      *
      * @throws ItemUnavailableException When an item has sold out or been unlisted since it was carted.
+     * @throws UnshippableException When an item cannot be shipped to the delivery address.
      * @throws PurchaseItemMismatchException When an item's price, title or label differs from the stored one.
      * @throws InvalidArgumentException When there are no items or a variant appears twice.
      * @throws OverflowException When the total exceeds the integer range of cents.
      * @throws DbModelException
      * @throws Throwable Database errors, after rolling back.
      */
-    public function createPendingOrder(array $items, CustomerDetails $customer): AbstractOrderEntity
-    {
+    public function createPendingOrder(
+        array $items,
+        CustomerDetails $customer,
+        ?DeliveryAddress $deliveryAddress = null,
+    ): AbstractOrderEntity {
         if ([] === $items) {
             throw new InvalidArgumentException('An order requires at least one item');
         }
@@ -121,7 +142,10 @@ final readonly class CheckoutService
         $listed = $this->inventory->available($items);
         $this->itemCheck->assertListed($listed);
 
-        $total = Money::zero();
+        $shipping = null === $deliveryAddress
+            ? Money::zero()
+            : $this->shipping->optionsFor($items, $deliveryAddress)[0]->charge;
+        $total = $shipping;
         foreach ($items as $item) {
             $total = $total->add($item->getTotal());
         }
@@ -131,7 +155,7 @@ final readonly class CheckoutService
              * @throws OrderNotFoundException
              * @throws DbModelException
              */
-            fn(): AbstractOrderEntity => $this->writeOrder($listed, $customer, $total),
+            fn(): AbstractOrderEntity => $this->writeOrder($listed, $customer, $deliveryAddress, $shipping, $total),
         );
     }
 
@@ -156,21 +180,31 @@ final readonly class CheckoutService
      * @throws OrderNotFoundException
      * @throws DbModelException
      */
-    private function writeOrder(array $listed, CustomerDetails $customer, Money $total): AbstractOrderEntity
-    {
-        $now                  = $this->store->now();
-        $prefix               = $this->settings->orderReferencePrefix;
-        $order                = $this->store->newOrder();
-        $order->orderRef      = sprintf('%s-PENDING', $prefix);
-        $order->customerName  = $customer->name;
-        $order->customerEmail = $customer->email;
-        $order->customerPhone = $customer->phone;
-        $order->customerNotes = $customer->notes;
-        $order->status        = OrderStatus::Pending;
-        $order->total         = $total->amount;
-        $order->gstAmount     = $total->gstComponent($this->settings->taxRate)->amount;
-        $order->created       = $now;
-        $order->updated       = $now;
+    private function writeOrder(
+        array $listed,
+        CustomerDetails $customer,
+        ?DeliveryAddress $deliveryAddress,
+        Money $shipping,
+        Money $total,
+    ): AbstractOrderEntity {
+        $now                   = $this->store->now();
+        $prefix                = $this->settings->orderReferencePrefix;
+        $order                 = $this->store->newOrder();
+        $order->orderRef       = sprintf('%s-PENDING', $prefix);
+        $order->customerName   = $customer->name;
+        $order->customerEmail  = $customer->email;
+        $order->customerPhone  = $customer->phone;
+        $order->customerNotes  = $customer->notes;
+        $order->status         = OrderStatus::Pending;
+        $order->shippingCharge = $shipping->amount;
+        $order->total          = $total->amount;
+        $order->gstAmount      = $total->gstComponent($this->settings->taxRate)->amount;
+        $order->created        = $now;
+        $order->updated        = $now;
+        if (null !== $deliveryAddress) {
+            $order->setDeliveryAddress($deliveryAddress);
+        }
+
         $this->store->save($order);
 
         $order->orderRef = sprintf('%s-%s-%04d', $prefix, $now->format('Y'), $order->getId());

@@ -9,12 +9,17 @@ use Contenir\Commerce\Exception\InvalidArgumentException;
 use Contenir\Commerce\Exception\InvalidTransitionException;
 use Contenir\Commerce\Exception\ItemUnavailableException;
 use Contenir\Commerce\Exception\PurchaseItemMismatchException;
+use Contenir\Commerce\Exception\UnshippableException;
 use Contenir\Commerce\Model\Repository\ItemRepository;
 use Contenir\Commerce\Money\Money;
 use Contenir\Commerce\Order\PurchaseItem;
+use Contenir\Commerce\Payment\CheckoutRequest;
+use Contenir\Commerce\Shipping\ShippingOption;
 use Contenir\Commerce\Tests\TestAsset\Entity\SiteItemEntity;
 use Contenir\Commerce\Tests\TestAsset\Factory\CommerceFactory;
+use Contenir\Commerce\Tests\TestAsset\Shipping\FixedShippingRate;
 use Contenir\Commerce\Tests\Trait\OrderServicesTrait;
+use Contenir\Commerce\Tests\Trait\RateTableTrait;
 use Override;
 use PDOException;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -32,6 +37,7 @@ use function array_map;
 final class CheckoutServiceTest extends TestCase
 {
     use OrderServicesTrait;
+    use RateTableTrait;
 
     /**
      * @return array<string, array{?string, string}>
@@ -54,6 +60,38 @@ final class CheckoutServiceTest extends TestCase
             'dearer'         => [200_000, '"Headland, Dawn" (variant 1) is priced $1,850.00, not $2,000.00'],
             'free'           => [0, '"Headland, Dawn" (variant 1) is priced $1,850.00, not $0.00'],
         ];
+    }
+
+    /**
+     * @return array<string, array{int, string, int}>
+     */
+    public static function shippedCheckoutProvider(): array
+    {
+        return [
+            'priced overseas' => [1, 'GB', 7_500],
+            'free at home'    => [2, 'AU', 0],
+        ];
+    }
+
+    #[Test]
+    public function aCartThatCannotBeShippedToTheAddressWritesNoOrder(): void
+    {
+        $this->classify(1, 3);
+        $this->classify(2, 2);
+
+        try {
+            $this->checkout->createPendingOrder(
+                $this->items(),
+                CommerceFactory::customer(),
+                CommerceFactory::deliveryAddress('NZ'),
+            );
+            static::fail('Expected UnshippableException');
+        } catch (UnshippableException $e) {
+            static::assertSame(
+                ['Cannot be shipped to NZ: Headland, Dawn', 0],
+                [$e->getMessage(), $this->rowCount('commerce_order')],
+            );
+        }
     }
 
     #[Test]
@@ -115,6 +153,17 @@ final class CheckoutServiceTest extends TestCase
     }
 
     #[Test]
+    public function anOrderWithoutADeliveryAddressIsNotShipped(): void
+    {
+        $this->checkout->createPendingOrder($this->items(), CommerceFactory::customer());
+
+        static::assertSame(
+            ['delivery_name' => null, 'delivery_country' => null, 'shipping_charge' => 0, 'total' => 283_000],
+            $this->orderRow(['delivery_name', 'delivery_country', 'shipping_charge', 'total']),
+        );
+    }
+
+    #[Test]
     public function anUnavailableItemIsReportedBeforeAMispricedOne(): void
     {
         $this->updateBehindTheManager('UPDATE item_variant SET stock = 0 WHERE item_variant_id = 2');
@@ -125,6 +174,21 @@ final class CheckoutServiceTest extends TestCase
         $this->checkout->createPendingOrder(
             [CommerceFactory::purchaseItem(1, price: 1), CommerceFactory::purchaseItem(2, 'Swan Bay Nocturne', 98_000)],
             CommerceFactory::customer(),
+        );
+    }
+
+    #[Test]
+    public function anUnavailableItemIsReportedBeforeAnUnshippableOne(): void
+    {
+        $this->updateBehindTheManager('UPDATE item_variant SET stock = 0 WHERE item_variant_id = 2');
+
+        $this->expectException(ItemUnavailableException::class);
+        $this->expectExceptionMessage('No longer available: Swan Bay Nocturne');
+
+        $this->checkout->createPendingOrder(
+            $this->items(),
+            CommerceFactory::customer(),
+            CommerceFactory::deliveryAddress('US'),
         );
     }
 
@@ -159,6 +223,52 @@ final class CheckoutServiceTest extends TestCase
                 $this->rowCount('commerce_order'),
             ]);
         }
+    }
+
+    #[Test]
+    public function aShippedOrderRecordsItsDeliveryAddressAndAShippingChargeInItsTotalAndTax(): void
+    {
+        $this->classify(1, 1);
+        $this->classify(2, 2);
+
+        $order = $this->checkout->createPendingOrder(
+            $this->items(),
+            CommerceFactory::customer(),
+            CommerceFactory::deliveryAddress('GB'),
+        );
+
+        static::assertSame(
+            [
+                [
+                    'delivery_name'      => 'Avery Buyer',
+                    'delivery_address_1' => '12 Wharf Road',
+                    'delivery_address_2' => 'Unit 4',
+                    'delivery_suburb'    => 'Fitzroy',
+                    'delivery_state'     => 'VIC',
+                    'delivery_postcode'  => '3065',
+                    'delivery_country'   => 'GB',
+                    'shipping_charge'    => 7_500,
+                    'total'              => 290_500,
+                    'gst_amount'         => 26_409,
+                ],
+                7_500,
+            ],
+            [
+                $this->orderRow([
+                    'delivery_name',
+                    'delivery_address_1',
+                    'delivery_address_2',
+                    'delivery_suburb',
+                    'delivery_state',
+                    'delivery_postcode',
+                    'delivery_country',
+                    'shipping_charge',
+                    'total',
+                    'gst_amount',
+                ]),
+                $order->shippingCharge,
+            ],
+        );
     }
 
     #[Test]
@@ -269,6 +379,37 @@ final class CheckoutServiceTest extends TestCase
         $this->expectExceptionMessage('Checkout can only begin for a pending order, not a "paid" one');
 
         $this->checkout->beginCheckout($order, 'https://example.test/thanks', 'https://example.test/cart');
+    }
+
+    #[Test]
+    public function beginningCheckoutForAnOrderThatIsNotShippedSendsNoShipping(): void
+    {
+        $this->checkedOutOrder();
+
+        static::assertNull($this->onlyRequest()->shipping);
+    }
+
+    #[DataProvider('shippedCheckoutProvider')]
+    #[Test]
+    public function beginningCheckoutForAShippedOrderSendsItsShippingCharge(
+        int $shippingClass,
+        string $country,
+        int $charge,
+    ): void {
+        $this->classify(1, $shippingClass);
+        $this->classify(2, 2);
+        $order = $this->checkout->createPendingOrder(
+            $this->items(),
+            CommerceFactory::customer(),
+            CommerceFactory::deliveryAddress($country),
+        );
+
+        $this->checkout->beginCheckout($order, 'https://example.test/thanks', 'https://example.test/cart');
+
+        static::assertEquals(
+            new ShippingOption(ShippingOption::DEFAULT_LABEL, Money::fromCents($charge)),
+            $this->onlyRequest()->shipping,
+        );
     }
 
     #[Test]
@@ -486,6 +627,26 @@ final class CheckoutServiceTest extends TestCase
     }
 
     #[Test]
+    public function theFirstShippingOptionIsCharged(): void
+    {
+        $checkout = $this->checkoutWith(
+            new ItemRepository($this->em),
+            shipping: new FixedShippingRate([
+                new ShippingOption('Express', Money::fromCents(2_500)),
+                new ShippingOption('Courier', Money::fromCents(4_000)),
+            ]),
+        );
+
+        $order = $checkout->createPendingOrder(
+            $this->items(),
+            CommerceFactory::customer(),
+            CommerceFactory::deliveryAddress(),
+        );
+
+        static::assertSame([2_500, 285_500], [$order->shippingCharge, $order->total]);
+    }
+
+    #[Test]
     public function theOrderAndItsLinesAreWrittenTogetherOrNotAtAll(): void
     {
         $this->updateBehindTheManager('DROP TABLE commerce_order_item');
@@ -502,6 +663,7 @@ final class CheckoutServiceTest extends TestCase
     protected function setUp(): void
     {
         $this->setUpOrderServices();
+        $this->seedRateTable();
     }
 
     /**
@@ -510,5 +672,12 @@ final class CheckoutServiceTest extends TestCase
     private function addPrintEdition(): void
     {
         $this->em->save(CommerceFactory::variant(1, 12_000, 5, 'A3'));
+    }
+
+    private function onlyRequest(): CheckoutRequest
+    {
+        static::assertCount(1, $this->gateway->checkoutRequests);
+
+        return $this->gateway->checkoutRequests[0];
     }
 }

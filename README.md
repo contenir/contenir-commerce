@@ -15,6 +15,10 @@ The commerce domain for [Contenir](https://github.com/contenir) sites, built on
   its own price and stock. Availability is checked when an order is created and when checkout begins, prices are
   checked against the stored variant, and stock is claimed atomically when payment completes, so the last unit sells
   once;
+- **shipping**: a delivery address and a shipping charge on shipped orders, included in the total and the tax, from a
+  replaceable `ShippingRateInterface`; the standard rate table prices zones (sets of countries) by shipping class,
+  charging the highest first-item price once and every other unit its each-additional price, and reports a cart it
+  cannot ship rather than pricing it at $0;
 - tax-inclusive **money** in integer cents (`Money`, `TaxRate`), with exact rounding at any rate;
 - the transactional **email log**;
 - **Stripe** hosted Checkout, session expiry and refunds behind `PaymentGatewayInterface`, with every Stripe error
@@ -59,6 +63,7 @@ configuration automatically. contenir-db-model's own `ConfigProvider` or module 
 ```php
 use Contenir\Commerce\Money\Money;
 use Contenir\Commerce\Order\CustomerDetails;
+use Contenir\Commerce\Order\DeliveryAddress;
 use Contenir\Commerce\Order\OrderManager;
 use Contenir\Commerce\Order\PurchaseItem;
 
@@ -81,6 +86,14 @@ $session = $orders->beginCheckout(
 // Later, from the Stripe webhook and the thank-you page (safe to repeat):
 $result = $orders->completeFromCheckoutSession($sessionId);
 $result->outcome; // CompletionOutcome::Completed, AlreadyCompleted, NotPaid, RefundedRace or RefundedCancelled
+
+// A shipped order: the shipping charge comes from the rate table and joins the total and the GST.
+$shipped = $orders->createPendingOrder(
+    $items,
+    new CustomerDetails('Avery Buyer', 'avery@example.test'),
+    new DeliveryAddress('Avery Buyer', '12 Wharf Road', null, 'Fitzroy', 'VIC', '3065', 'AU'),
+);
+$shipped->getShippingCharge(); // Money
 
 // In the CMS: cancelling a pending order also expires its Stripe session.
 $orders->cancelOrder($order);
@@ -127,20 +140,23 @@ for columns of your own, [docs/entities.md](docs/entities.md).
 | `Order\CheckoutService`, `Order\CompletionService`, `Order\FulfilmentService` | The same steps, split by who takes them |
 | `Order\OrderStatus` | The lifecycle and its allowed transitions |
 | `Order\CompletionOutcome`, `Order\CompletionResult` | What completing a checkout session did |
-| `Order\PurchaseItem`, `Order\CustomerDetails` | Inputs to `createPendingOrder()` |
+| `Order\PurchaseItem`, `Order\CustomerDetails`, `Order\DeliveryAddress` | Inputs to `createPendingOrder()` |
+| `Shipping\ShippingRateInterface`, `Shipping\ShippingOption` | What a cart costs to ship to an address |
+| `Shipping\RateTableShipping`, `Shipping\CombinedParcel`, `Shipping\RatedUnits` | The standard rate table and its charging rule |
 | `Money\Money`, `Money\TaxRate` | Tax-inclusive amounts in integer cents, and tax rates in parts per million |
 | `Config\CommerceSettings` | The reference prefix, currency, tax rate and tax label |
 | `Item\ItemStatus` | Whether an item is listed for sale, and its label |
 | `Model\Entity\Abstract*Entity`, `Model\Entity\*Entity` | Attribute-mapped rows (item, item variant, order, order item, email log): abstract bases and their final defaults |
+| `Model\Entity\Shipping*Entity` | The rate table's zones, zone countries, classes and rates |
 | `Model\Repository\*Repository` | Typed finders for each entity; `ItemVariantRepository::claim()` |
 | `Payment\PaymentGatewayInterface` | The payment provider: checkout sessions, their expiry, and refunds |
 | `Payment\StripeGateway`, `Payment\UnconfiguredGateway` | The shipped gateways |
 | `Payment\CheckoutRequest`, `Payment\CheckoutLineItem`, `Payment\CheckoutSession`, `Payment\RefundResult` | Gateway values |
 | `Exception\*` | Every exception implements `Exception\ExceptionInterface` |
-| `ConfigProvider`, `Module`, `Order\Factory\*`, `Payment\Factory\*`, `Config\Factory\*`, `Model\Repository\Factory\*` | Container wiring |
+| `ConfigProvider`, `Module`, `Order\Factory\*`, `Payment\Factory\*`, `Shipping\Factory\*`, `Config\Factory\*`, `Model\Repository\Factory\*` | Container wiring |
 
-Every concrete class is `final`. The extension points are `PaymentGatewayInterface` and the `Abstract*Entity`
-bases. Time is always read through the
+Every concrete class is `final`. The extension points are `PaymentGatewayInterface`, `ShippingRateInterface` and the
+`Abstract*Entity` bases. Time is always read through the
 PSR-20 `ClockInterface` (`Clock\SystemClock` by default).
 
 The [docs](docs/) folder covers each area:
@@ -148,6 +164,7 @@ The [docs](docs/) folder covers each area:
 - [Orders and the lifecycle](docs/orders.md)
 - [Money and tax](docs/money.md)
 - [Payments and Stripe](docs/payments.md)
+- [Shipping](docs/shipping.md)
 - [Items and variants](docs/items.md)
 - [The email log](docs/email-log.md)
 - [Configuration and container](docs/configuration.md)

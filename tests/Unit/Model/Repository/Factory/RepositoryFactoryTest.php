@@ -11,12 +11,20 @@ use Contenir\Commerce\Model\Entity\ItemEntity;
 use Contenir\Commerce\Model\Entity\ItemVariantEntity;
 use Contenir\Commerce\Model\Entity\OrderEntity;
 use Contenir\Commerce\Model\Entity\OrderItemEntity;
+use Contenir\Commerce\Model\Entity\ShippingClassEntity;
+use Contenir\Commerce\Model\Entity\ShippingRateEntity;
+use Contenir\Commerce\Model\Entity\ShippingZoneCountryEntity;
+use Contenir\Commerce\Model\Entity\ShippingZoneEntity;
 use Contenir\Commerce\Model\Repository\EmailLogRepository;
 use Contenir\Commerce\Model\Repository\Factory\RepositoryFactory;
 use Contenir\Commerce\Model\Repository\ItemRepository;
 use Contenir\Commerce\Model\Repository\ItemVariantRepository;
 use Contenir\Commerce\Model\Repository\OrderItemRepository;
 use Contenir\Commerce\Model\Repository\OrderRepository;
+use Contenir\Commerce\Model\Repository\ShippingClassRepository;
+use Contenir\Commerce\Model\Repository\ShippingRateRepository;
+use Contenir\Commerce\Model\Repository\ShippingZoneCountryRepository;
+use Contenir\Commerce\Model\Repository\ShippingZoneRepository;
 use Contenir\Commerce\Tests\TestAsset\Container\ArrayContainer;
 use Contenir\Commerce\Tests\TestAsset\Entity\SiteEmailLogEntity;
 use Contenir\Commerce\Tests\TestAsset\Entity\SiteItemEntity;
@@ -44,11 +52,15 @@ final class RepositoryFactoryTest extends TestCase
     public static function defaultEntityProvider(): array
     {
         return [
-            'items'         => [ItemRepository::class, ItemEntity::class],
-            'item variants' => [ItemVariantRepository::class, ItemVariantEntity::class],
-            'orders'        => [OrderRepository::class, OrderEntity::class],
-            'order items'   => [OrderItemRepository::class, OrderItemEntity::class],
-            'email log'     => [EmailLogRepository::class, EmailLogEntity::class],
+            'items'                   => [ItemRepository::class, ItemEntity::class],
+            'item variants'           => [ItemVariantRepository::class, ItemVariantEntity::class],
+            'orders'                  => [OrderRepository::class, OrderEntity::class],
+            'order items'             => [OrderItemRepository::class, OrderItemEntity::class],
+            'email log'               => [EmailLogRepository::class, EmailLogEntity::class],
+            'shipping zones'          => [ShippingZoneRepository::class, ShippingZoneEntity::class],
+            'shipping zone countries' => [ShippingZoneCountryRepository::class, ShippingZoneCountryEntity::class],
+            'shipping classes'        => [ShippingClassRepository::class, ShippingClassEntity::class],
+            'shipping rates'          => [ShippingRateRepository::class, ShippingRateEntity::class],
         ];
     }
 

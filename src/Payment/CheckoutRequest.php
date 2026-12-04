@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Contenir\Commerce\Payment;
 
 use Contenir\Commerce\Exception\InvalidArgumentException;
+use Contenir\Commerce\Shipping\ShippingOption;
 
 use function sprintf;
 
@@ -24,6 +25,7 @@ final readonly class CheckoutRequest
     /**
      * @param list<CheckoutLineItem> $lineItems
      * @param array<string, string>  $metadata
+     * @param ShippingOption|null    $shipping the shipping charge of a shipped order, sent as its shipping line
      *
      * @mago-expect lint:excessive-parameter-list One parameter per Stripe checkout setting.
      * @throws InvalidArgumentException When there are no line items or the expiry is out of Stripe's range.
@@ -35,6 +37,7 @@ final readonly class CheckoutRequest
         public ?string $customerEmail = null,
         public array $metadata = [],
         public int $expiresAfterMinutes = self::MIN_EXPIRY_MINUTES,
+        public ?ShippingOption $shipping = null,
     ) {
         if ([] === $lineItems) {
             throw new InvalidArgumentException('Checkout requires at least one line item');

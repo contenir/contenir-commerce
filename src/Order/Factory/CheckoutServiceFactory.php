@@ -12,6 +12,7 @@ use Contenir\Commerce\Order\ItemInventory;
 use Contenir\Commerce\Order\OrderStore;
 use Contenir\Commerce\Order\PurchaseItemCheck;
 use Contenir\Commerce\Payment\PaymentGatewayInterface;
+use Contenir\Commerce\Shipping\ShippingRateInterface;
 use Psr\Container\ContainerExceptionInterface;
 use Psr\Container\ContainerInterface;
 
@@ -34,6 +35,7 @@ final class CheckoutServiceFactory
             ServiceLocator::get($container, PurchaseItemCheck::class),
             ServiceLocator::get($container, PaymentGatewayInterface::class),
             ServiceLocator::get($container, CommerceSettings::class),
+            ServiceLocator::get($container, ShippingRateInterface::class),
         );
     }
 }

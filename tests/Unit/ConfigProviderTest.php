@@ -14,6 +14,10 @@ use Contenir\Commerce\Model\Repository\ItemRepository;
 use Contenir\Commerce\Model\Repository\ItemVariantRepository;
 use Contenir\Commerce\Model\Repository\OrderItemRepository;
 use Contenir\Commerce\Model\Repository\OrderRepository;
+use Contenir\Commerce\Model\Repository\ShippingClassRepository;
+use Contenir\Commerce\Model\Repository\ShippingRateRepository;
+use Contenir\Commerce\Model\Repository\ShippingZoneCountryRepository;
+use Contenir\Commerce\Model\Repository\ShippingZoneRepository;
 use Contenir\Commerce\Order\CheckoutService;
 use Contenir\Commerce\Order\CompletionService;
 use Contenir\Commerce\Order\Factory\CheckoutServiceFactory;
@@ -31,6 +35,8 @@ use Contenir\Commerce\Order\PurchaseItemCheck;
 use Contenir\Commerce\Order\Refunder;
 use Contenir\Commerce\Payment\Factory\StripeGatewayFactory;
 use Contenir\Commerce\Payment\PaymentGatewayInterface;
+use Contenir\Commerce\Shipping\Factory\RateTableShippingFactory;
+use Contenir\Commerce\Shipping\ShippingRateInterface;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
@@ -48,7 +54,7 @@ final class ConfigProviderTest extends TestCase
     }
 
     #[Test]
-    public function registersTheRepositoriesOrderServicesGatewayAndClock(): void
+    public function registersTheRepositoriesOrderServicesGatewayShippingAndClock(): void
     {
         static::assertSame(
             [
@@ -58,20 +64,25 @@ final class ConfigProviderTest extends TestCase
                     PurchaseItemCheck::class => PurchaseItemCheck::class,
                 ],
                 'factories'  => [
-                    ItemRepository::class          => RepositoryFactory::class,
-                    ItemVariantRepository::class   => RepositoryFactory::class,
-                    OrderRepository::class         => RepositoryFactory::class,
-                    OrderItemRepository::class     => RepositoryFactory::class,
-                    EmailLogRepository::class      => RepositoryFactory::class,
-                    CheckoutService::class         => CheckoutServiceFactory::class,
-                    CompletionService::class       => CompletionServiceFactory::class,
-                    FulfilmentService::class       => FulfilmentServiceFactory::class,
-                    OrderManager::class            => OrderManagerFactory::class,
-                    OrderStore::class              => OrderStoreFactory::class,
-                    ItemInventory::class           => ItemInventoryFactory::class,
-                    Refunder::class                => RefunderFactory::class,
-                    PaymentGatewayInterface::class => StripeGatewayFactory::class,
-                    CommerceSettings::class        => CommerceSettingsFactory::class,
+                    ItemRepository::class                => RepositoryFactory::class,
+                    ItemVariantRepository::class         => RepositoryFactory::class,
+                    OrderRepository::class               => RepositoryFactory::class,
+                    OrderItemRepository::class           => RepositoryFactory::class,
+                    EmailLogRepository::class            => RepositoryFactory::class,
+                    ShippingZoneRepository::class        => RepositoryFactory::class,
+                    ShippingZoneCountryRepository::class => RepositoryFactory::class,
+                    ShippingClassRepository::class       => RepositoryFactory::class,
+                    ShippingRateRepository::class        => RepositoryFactory::class,
+                    CheckoutService::class               => CheckoutServiceFactory::class,
+                    CompletionService::class             => CompletionServiceFactory::class,
+                    FulfilmentService::class             => FulfilmentServiceFactory::class,
+                    OrderManager::class                  => OrderManagerFactory::class,
+                    OrderStore::class                    => OrderStoreFactory::class,
+                    ItemInventory::class                 => ItemInventoryFactory::class,
+                    Refunder::class                      => RefunderFactory::class,
+                    PaymentGatewayInterface::class       => StripeGatewayFactory::class,
+                    CommerceSettings::class              => CommerceSettingsFactory::class,
+                    ShippingRateInterface::class         => RateTableShippingFactory::class,
                 ],
             ],
             (new ConfigProvider())->getDependencies(),

@@ -10,6 +10,7 @@ use Contenir\Commerce\Payment\CheckoutLineItem;
 use Contenir\Commerce\Payment\CheckoutRequest;
 use Contenir\Commerce\Payment\CheckoutSession;
 use Contenir\Commerce\Payment\StripeGateway;
+use Contenir\Commerce\Shipping\ShippingOption;
 use Contenir\Commerce\Tests\TestAsset\Clock\FixedClock;
 use Contenir\Commerce\Tests\TestAsset\Payment\FakeStripeHttpClient;
 use DateTimeImmutable;
@@ -64,6 +65,17 @@ final class StripeGatewayTest extends TestCase
             'complete and paid' => [['status' => 'complete', 'payment_status' => 'paid', 'payment_intent' => 'pi_1']],
             'complete, unpaid'  => [['status' => 'complete', 'payment_status' => 'unpaid', 'payment_intent' => 'pi_1']],
             'expired already'   => [['status' => 'expired']],
+        ];
+    }
+
+    /**
+     * @return array<string, array{int}>
+     */
+    public static function shippingChargeProvider(): array
+    {
+        return [
+            'a priced charge' => [2_500],
+            'a free charge'   => [0],
         ];
     }
 
@@ -221,6 +233,38 @@ final class StripeGatewayTest extends TestCase
         $this->queueSession(['status' => null]);
 
         static::assertSame('', $this->gateway->retrieveCheckoutSession('cs_test_123')->status);
+    }
+
+    #[DataProvider('shippingChargeProvider')]
+    #[Test]
+    public function aShippingChargeIsSentAsTheSessionsShippingOption(int $charge): void
+    {
+        $this->queueSession(['status' => 'open']);
+        $gateway = new StripeGateway(
+            new StripeClient('sk_test_fake'),
+            new FixedClock(new DateTimeImmutable('2026-08-20T10:00:00+10:00')),
+            'NZD',
+        );
+
+        $gateway->createCheckoutSession(new CheckoutRequest(
+            [new CheckoutLineItem('Tote bag', Money::fromCents(3_500))],
+            'https://example.test/thanks',
+            'https://example.test/cart',
+            shipping: new ShippingOption('Express Post', Money::fromCents($charge)),
+        ));
+
+        static::assertSame(
+            [
+                [
+                    'shipping_rate_data' => [
+                        'type'         => 'fixed_amount',
+                        'display_name' => 'Express Post',
+                        'fixed_amount' => ['amount' => $charge, 'currency' => 'nzd'],
+                    ],
+                ],
+            ],
+            $this->http->requests[0]['params']['shipping_options'],
+        );
     }
 
     #[Test]
