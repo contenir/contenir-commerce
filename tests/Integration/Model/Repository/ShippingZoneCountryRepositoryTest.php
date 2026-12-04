@@ -42,6 +42,7 @@ final class ShippingZoneCountryRepositoryTest extends TestCase
     public function aCountryBelongsToOneZoneAtMost(): void
     {
         $this->expectException(PDOException::class);
+        $this->expectExceptionMessage('UNIQUE constraint failed: shipping_zone_country.country_code');
 
         $this->insert('shipping_zone_country', ['shipping_zone_id' => 1, 'country_code' => 'NZ']);
     }

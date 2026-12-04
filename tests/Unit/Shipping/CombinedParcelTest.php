@@ -46,6 +46,7 @@ final class CombinedParcelTest extends TestCase
     public function aChargeBeyondTheIntegerRangeOverflows(): void
     {
         $this->expectException(OverflowException::class);
+        $this->expectExceptionMessage('Money addition overflows the integer range of cents');
 
         CombinedParcel::charge([
             new RatedUnits(Money::fromCents(1), Money::fromCents(PHP_INT_MAX), 1),

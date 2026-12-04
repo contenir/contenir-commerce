@@ -480,6 +480,8 @@ Properties are typed, camelCase and mapped to the same snake_case columns. Unlis
 | `status` (`string`) | `status` (`OrderStatus`) |
 | `total`, `gst_amount` | `total`, `gstAmount` (`int`), also `getTotal()`/`getGstAmount(): Money` |
 | (none) | `refundedAmount` (`int`, column `refunded_amount`, after RC3), also `getRefundedAmount(): Money` |
+| (none) | `deliveryName`, `deliveryAddress1`, `deliveryAddress2`, `deliverySuburb`, `deliveryState`, `deliveryPostcode`, `deliveryCountry` (`?string`, columns `delivery_*`, after RC3), also `getDeliveryAddress(): ?DeliveryAddress` and `setDeliveryAddress()` |
+| (none) | `shippingCharge` (`int`, column `shipping_charge`, after RC3), also `getShippingCharge(): Money` |
 | `stripe_checkout_session_id`, `stripe_payment_intent_id` | `stripeCheckoutSessionId`, `stripePaymentIntentId` |
 | `customer_notes`, `staff_notes` | `customerNotes`, `staffNotes` |
 | `paid_at`, `collected_at`, `refunded_at`, `cancelled_at` | `paidAt`, `collectedAt`, `refundedAt`, `cancelledAt` |

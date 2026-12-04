@@ -30,6 +30,9 @@ final class ShippingRateRepositoryTest extends TestCase
     public function aClassHasOneRatePerZoneAtMost(): void
     {
         $this->expectException(PDOException::class);
+        $this->expectExceptionMessage(
+            'UNIQUE constraint failed: shipping_rate.shipping_class_id, shipping_rate.shipping_zone_id',
+        );
 
         $this->insert('shipping_rate', ['shipping_class_id' => 1, 'shipping_zone_id' => 1, 'first_item' => 1]);
     }
