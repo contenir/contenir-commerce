@@ -30,7 +30,7 @@ keeps working unchanged. The shipping steps (`markProcessing()`, `markDispatched
 A paid order is either shipped or picked up. A shop that ships moves it to `dispatched`, through `processing` (being
 prepared) when it wants to show that step, and on to `delivered` when it knows the parcel arrived; both are
 optional. A shop with pickup moves it to `awaiting_pickup`, then `collected`. A dispatched or delivered order can
-be refunded but not cancelled. Cancelling an order that has been paid refunds it (below).
+be refunded but not cancelled. Cancelling a `paid` or `processing` order refunds it (below).
 
 `OrderStatus::canTransitionTo()`, `allowedTransitions()` and `isFinal()` describe the lifecycle;
 `transitionTo()` returns the next status or throws `InvalidTransitionException`. The services change a status
@@ -50,7 +50,7 @@ only through `transitionTo()`, so no method can skip a step.
 | `markAwaitingPickup(order)` | `paid` → `awaiting_pickup` | `InvalidTransitionException` |
 | `markCollected(order)` | `awaiting_pickup` → `collected`, sets `collectedAt` | `InvalidTransitionException` |
 | `refundOrder(order, ?Money)` | Refunds through the gateway (null: whatever is left) and adds it to `refundedAmount`; moves to `refunded` once the refunds add up to the total (below); stock is not returned | `PaymentFailedException` (no payment, provider refused), `InvalidTransitionException`, `InvalidArgumentException` (more than is left) |
-| `cancelOrder(order)` | Expires the checkout session of a pending order, or refunds what is left of a paid one (below), then moves to `cancelled` and sets `cancelledAt` | `InvalidTransitionException`, `PaymentFailedException` |
+| `cancelOrder(order)` | Expires the checkout session of a pending order, or refunds what is left of a paid or processing one (below), then moves to `cancelled` and sets `cancelledAt` | `InvalidTransitionException`, `PaymentFailedException` |
 | `purchaseItemsFor(order)` | The order's lines as `PurchaseItem`s, in the order they were added | |
 
 ### Refunds
@@ -135,10 +135,11 @@ After a successful completion, variants the `EntityManager` already holds are re
 `cancelOrder()` checks the transition first: `pending`, `paid`, `processing` and `awaiting_pickup` orders can be
 cancelled.
 
-An order that has been paid is refunded what is left of its total through the gateway (null amount, with the same
+A `paid` or `processing` order is refunded what is left of its total through the gateway (null amount, with the same
 idempotency key `refundOrder()` would use), and is cancelled with `refundedAmount` at the total and `refundedAt` and
 `cancelledAt` set. If the gateway refuses the refund, or the order has no payment, `PaymentFailedException` is
-thrown and the order stays as it was.
+thrown and the order stays as it was. An `awaiting_pickup` order is cancelled without a refund, as before; refund it
+first with `refundOrder()` when the buyer should get their money back.
 
 For a `pending` order whose checkout has begun, `cancelOrder()` asks the gateway to expire the checkout session, so
 the buyer can no longer pay through it:

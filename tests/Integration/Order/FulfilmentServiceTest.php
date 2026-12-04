@@ -39,9 +39,8 @@ final class FulfilmentServiceTest extends TestCase
     public static function cancellablePaidStatusProvider(): array
     {
         return [
-            'paid'            => [OrderStatus::Paid],
-            'processing'      => [OrderStatus::Processing],
-            'awaiting pickup' => [OrderStatus::AwaitingPickup],
+            'paid'       => [OrderStatus::Paid],
+            'processing' => [OrderStatus::Processing],
         ];
     }
 
@@ -415,6 +414,34 @@ final class FulfilmentServiceTest extends TestCase
         static::assertSame(
             [CompletionOutcome::AlreadyCompleted, 1],
             [$this->completion->completeFromCheckoutSession('cs_fake_1')->outcome, count($this->gateway->refunds)],
+        );
+    }
+
+    #[Test]
+    public function cancellingAnOrderAwaitingPickupRefundsNothing(): void
+    {
+        $order = $this->paidOrder();
+        $this->fulfilment->markAwaitingPickup($order);
+        $this->clock->moveTo('2026-08-21 12:00:00');
+
+        $this->fulfilment->cancelOrder($order);
+
+        static::assertSame(
+            [
+                [],
+                [],
+                [
+                    'status'          => 'cancelled',
+                    'refunded_amount' => 0,
+                    'refunded_at'     => null,
+                    'cancelled_at'    => '2026-08-21 12:00:00',
+                ],
+            ],
+            [
+                $this->gateway->refunds,
+                $this->gateway->expirations,
+                $this->orderRow(['status', 'refunded_amount', 'refunded_at', 'cancelled_at']),
+            ],
         );
     }
 

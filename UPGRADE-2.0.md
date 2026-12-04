@@ -51,10 +51,10 @@ See [docs/orders.md](docs/orders.md#status-events) for which steps dispatch what
 
 ### Cancelling a paid order refunds it
 
-`cancelOrder()` on a `paid`, `processing` or `awaiting_pickup` order now refunds what is left of it through the
-gateway before cancelling, and records `refundedAmount` at the total and `refundedAt`. If the refund fails
-(`PaymentFailedException`), the order is not cancelled. Before, the order was cancelled and the payment kept; a site
-that refunded by hand after cancelling should stop doing so. Cancelling a pending order is unchanged.
+`cancelOrder()` on a `paid` order (or a `processing` one) now refunds what is left of it through the gateway before
+cancelling, and records `refundedAmount` at the total and `refundedAt`. If the refund fails (`PaymentFailedException`),
+the order is not cancelled. Before, a paid order was cancelled and the payment kept; a site that refunded by hand after
+cancelling should stop doing so. Cancelling a pending or `awaiting_pickup` order is unchanged.
 
 ### Expired checkouts delete their order
 
@@ -425,9 +425,9 @@ Criteria and ordering use **property** names: `['artwork_id' => 1]` becomes `['a
 | `createPendingOrder(list<PurchaseItem>, CustomerDetails)` | Same; one transaction; rejects a work listed twice and an item whose price differs from the artwork's |
 | `beginCheckout(OrderEntity, string, string)` | Same; refuses an order that is not pending or already has a session; re-checks availability |
 | `completeFromCheckoutSession(string)` | Same; fulfils only paid sessions; refunds payments for cancelled orders |
-| `expireCheckout(string)` | Unchanged |
+| `expireCheckout(string)` | Unchanged to RC3; deletes the pending order after RC3 (see "After 2.0.0-RC3") |
 | `markAwaitingPickup(OrderEntity)`, `markCollected(OrderEntity)` | Unchanged |
-| `cancelOrder(OrderEntity)` | Same; expires the checkout session of a pending order first |
+| `cancelOrder(OrderEntity)` | Same; expires the checkout session of a pending order first; refunds a paid order after RC3 (see "After 2.0.0-RC3") |
 | `refundOrder(OrderEntity, ?Money)` | Refunds in parts: the order keeps its status until its refunds add up to the total (see "After 2.0.0-RC3"); the no-payment error is `PaymentFailedException` |
 | `purchaseItemsFor(OrderEntity)` | Unchanged |
 

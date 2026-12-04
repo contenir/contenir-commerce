@@ -53,9 +53,9 @@ Partial refunds; shipping statuses, dispatch details and status events. See "Aft
 
 ### Changed
 
-- **Breaking:** cancelling a `paid` (or `processing` or `awaiting_pickup`) order refunds what is left of it through
-  the gateway, and records `refundedAmount` at the total and `refundedAt`; a refund that fails leaves the order as
-  it was. Before, the order was cancelled and the payment kept.
+- **Breaking:** cancelling a `paid` (or the new `processing`) order refunds what is left of it through the gateway,
+  and records `refundedAmount` at the total and `refundedAt`; a refund that fails leaves the order as it was. Before,
+  a paid order was cancelled and the payment kept. Cancelling an `awaiting_pickup` order is unchanged.
 - **Breaking:** `expireCheckout()` deletes the pending order and its lines instead of cancelling it, and returns the
   deleted order.
 - Code that matches over every `OrderStatus` case needs arms for the three new cases.

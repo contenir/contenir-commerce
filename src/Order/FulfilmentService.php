@@ -45,10 +45,11 @@ final readonly class FulfilmentService
      * same, and completing the session later refunds the payment in full
      * (CompletionOutcome::RefundedCancelled).
      *
-     * An order that has been paid (paid, processing or awaiting pickup) is
-     * first refunded what is left of its total through the payment
-     * provider, and is cancelled with refundedAmount at the total and
-     * refundedAt set. A dispatched order cannot be cancelled, only refunded.
+     * A paid or processing order is first refunded what is left of its
+     * total through the payment provider, and is cancelled with
+     * refundedAmount at the total and refundedAt set. An order awaiting
+     * pickup is cancelled without a refund, as before the shipping
+     * statuses. A dispatched order cannot be cancelled, only refunded.
      *
      * If the provider cannot be reached, the order is left as it was and the
      * exception propagates, so that cancelling can be retried.
@@ -62,20 +63,20 @@ final readonly class FulfilmentService
     {
         $from      = $order->status;
         $next      = $from->transitionTo(OrderStatus::Cancelled);
-        $paid      = OrderStatus::Pending !== $from;
+        $refund    = OrderStatus::Paid === $from || OrderStatus::Processing === $from;
         $sessionId = $order->stripeCheckoutSessionId;
-        if ($paid) {
+        if ($refund) {
             $this->refunder->refundStaff($order, null);
         }
 
-        if (! $paid && null !== $sessionId) {
+        if (OrderStatus::Pending === $from && null !== $sessionId) {
             $this->gateway->expireCheckoutSession($sessionId);
         }
 
         $now                = $this->store->now();
         $order->status      = $next;
         $order->cancelledAt = $now;
-        $order->refundedAt  = $paid ? $now : $order->refundedAt;
+        $order->refundedAt  = $refund ? $now : $order->refundedAt;
         $this->saveMoved($order, $from, $now);
     }
 
