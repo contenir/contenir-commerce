@@ -35,6 +35,29 @@ final readonly class OrderStore
     ) {}
 
     /**
+     * Deletes the order and its lines, in one transaction.
+     *
+     * @throws OrderNotFoundException When the order has not been saved.
+     * @throws Throwable Database errors, after rolling back.
+     */
+    public function deleteOrder(AbstractOrderEntity $order): void
+    {
+        $this->em->transactional(
+            /**
+             * @throws OrderNotFoundException
+             * @throws DbModelException
+             */
+            function () use ($order): void {
+                foreach ($this->orderItems->findByOrderId($order->getId()) as $line) {
+                    $this->em->delete($line);
+                }
+
+                $this->em->delete($order);
+            },
+        );
+    }
+
+    /**
      * @throws DbModelException
      */
     public function findByCheckoutSession(string $sessionId): ?AbstractOrderEntity

@@ -6,10 +6,11 @@ Three services in `Contenir\Commerce\Order` run the steps of an order:
 | --- | --- | --- |
 | `CheckoutService` | `createPendingOrder()`, `beginCheckout()`, `purchaseItemsFor()` | The cart |
 | `CompletionService` | `completeFromCheckoutSession()`, `expireCheckout()` | The Stripe webhook and the thank-you page |
-| `FulfilmentService` | `markAwaitingPickup()`, `markCollected()`, `refundOrder()`, `cancelOrder()` | Staff, in the CMS |
+| `FulfilmentService` | `markProcessing()`, `markDispatched()`, `markDelivered()`, `markAwaitingPickup()`, `markCollected()`, `refundOrder()`, `cancelOrder()` | Staff, in the CMS |
 
-`OrderManager` offers every step in one place and delegates each to its service; it is what RC1 sites call, and keeps
-working unchanged. Inject a single service where a class needs only its part (see
+`OrderManager` offers the RC1 steps in one place and delegates each to its service; it is what RC1 sites call, and
+keeps working unchanged. The shipping steps (`markProcessing()`, `markDispatched()`, `markDelivered()`) are on
+`FulfilmentService` only. Inject a single service where a class needs only its part (see
 [configuration](configuration.md#injecting-one-order-service)). They write through the contenir-db-model
 `EntityManager` and read the time from the PSR-20 `ClockInterface`.
 
@@ -18,10 +19,18 @@ working unchanged. Inject a single service where a class needs only its part (se
 | From | May move to |
 | --- | --- |
 | `pending` | `paid`, `cancelled` |
-| `paid` | `awaiting_pickup`, `refunded`, `cancelled` |
+| `paid` | `processing`, `dispatched`, `awaiting_pickup`, `refunded`, `cancelled` |
+| `processing` | `dispatched`, `refunded`, `cancelled` |
+| `dispatched` | `delivered`, `refunded` |
+| `delivered` | `refunded` |
 | `awaiting_pickup` | `collected`, `refunded`, `cancelled` |
 | `collected` | `refunded` |
 | `refunded`, `cancelled` | nothing (final) |
+
+A paid order is either shipped or picked up. A shop that ships moves it to `dispatched`, through `processing` (being
+prepared) when it wants to show that step, and on to `delivered` when it knows the parcel arrived; both are
+optional. A shop with pickup moves it to `awaiting_pickup`, then `collected`. A dispatched or delivered order can
+be refunded but not cancelled. Cancelling a `paid` or `processing` order refunds it (below).
 
 `OrderStatus::canTransitionTo()`, `allowedTransitions()` and `isFinal()` describe the lifecycle;
 `transitionTo()` returns the next status or throws `InvalidTransitionException`. The services change a status
@@ -34,16 +43,20 @@ only through `transitionTo()`, so no method can skip a step.
 | `createPendingOrder(list<PurchaseItem>, CustomerDetails)` | Checks every item is listed with its quantity in stock and matches its stored variant, then writes the order (reference `<prefix>-<year>-<id, 4 digits>`, total, tax) and one line per item, in one transaction | `InvalidArgumentException` (no items, a variant twice), `ItemUnavailableException`, `PurchaseItemMismatchException` |
 | `beginCheckout(order, successUrl, cancelUrl)` | Re-checks availability, creates the checkout session, stores its id | `InvalidTransitionException` (not pending, or checkout already begun), `ItemUnavailableException`, `PaymentFailedException` |
 | `completeFromCheckoutSession(sessionId)` | Settles the order from its session (below) | `OrderNotFoundException`, `PaymentFailedException` |
-| `expireCheckout(sessionId)` | Cancels the order if it is still pending; returns it, or null. Stripe is not called: the session has already expired | |
+| `expireCheckout(sessionId)` | Deletes the order and its lines if it is still pending; returns the deleted order, or null. Stripe is not called: the session has already expired | |
+| `markProcessing(order)` | `paid` → `processing` | `InvalidTransitionException` |
+| `markDispatched(order, ?carrier, ?trackingNumber)` | `paid` or `processing` → `dispatched`, sets `dispatchedAt`, and `carrier` and `trackingNumber` (trimmed; blank ones are stored as null) | `InvalidTransitionException` |
+| `markDelivered(order)` | `dispatched` → `delivered`, sets `deliveredAt` | `InvalidTransitionException` |
 | `markAwaitingPickup(order)` | `paid` → `awaiting_pickup` | `InvalidTransitionException` |
 | `markCollected(order)` | `awaiting_pickup` → `collected`, sets `collectedAt` | `InvalidTransitionException` |
 | `refundOrder(order, ?Money)` | Refunds through the gateway (null: whatever is left) and adds it to `refundedAmount`; moves to `refunded` once the refunds add up to the total (below); stock is not returned | `PaymentFailedException` (no payment, provider refused), `InvalidTransitionException`, `InvalidArgumentException` (more than is left) |
-| `cancelOrder(order)` | Expires the checkout session of a pending order (below), then moves to `cancelled` and sets `cancelledAt` | `InvalidTransitionException`, `PaymentFailedException` |
+| `cancelOrder(order)` | Expires the checkout session of a pending order, or refunds what is left of a paid or processing one (below), then moves to `cancelled` and sets `cancelledAt` | `InvalidTransitionException`, `PaymentFailedException` |
 | `purchaseItemsFor(order)` | The order's lines as `PurchaseItem`s, in the order they were added | |
 
 ### Refunds
 
-An order that is `paid`, `awaiting_pickup` or `collected` can be refunded in parts. Each refund adds to the order's
+An order that is `paid`, `processing`, `dispatched`, `delivered`, `awaiting_pickup` or `collected` can be refunded
+in parts. Each refund adds to the order's
 `refundedAmount` (`getRefundedAmount()`, in cents like `total`), and the order keeps its status until its refunds add
 up to its total; the refund that completes it moves the order to `refunded` and sets `refundedAt`. A null amount
 refunds whatever is left. An amount larger than what is left throws `InvalidArgumentException` before the gateway is
@@ -119,8 +132,17 @@ After a successful completion, variants the `EntityManager` already holds are re
 
 ## Cancelling
 
-`cancelOrder()` checks the transition first. For a `pending` order whose checkout has begun, it then asks the gateway
-to expire the checkout session, so the buyer can no longer pay through it:
+`cancelOrder()` checks the transition first: `pending`, `paid`, `processing` and `awaiting_pickup` orders can be
+cancelled.
+
+A `paid` or `processing` order is refunded what is left of its total through the gateway (null amount, with the same
+idempotency key `refundOrder()` would use), and is cancelled with `refundedAmount` at the total and `refundedAt` and
+`cancelledAt` set. If the gateway refuses the refund, or the order has no payment, `PaymentFailedException` is
+thrown and the order stays as it was. An `awaiting_pickup` order is cancelled without a refund, as before; refund it
+first with `refundOrder()` when the buyer should get their money back.
+
+For a `pending` order whose checkout has begun, `cancelOrder()` asks the gateway to expire the checkout session, so
+the buyer can no longer pay through it:
 
 | Session at Stripe | Result |
 | --- | --- |
@@ -129,8 +151,69 @@ to expire the checkout session, so the buyer can no longer pay through it:
 | complete, paid or with funds still to come | The order is cancelled; when the session completes (webhook, thank-you page), the payment is refunded in full: `RefundedCancelled` |
 | Stripe cannot be reached | `PaymentFailedException`; the order stays `pending`, so cancelling can be retried |
 
-Orders that are already paid (or later) are cancelled without calling Stripe. `expireCheckout()`, for the
-`checkout.session.expired` webhook, never calls Stripe.
+## Expired checkouts
+
+`expireCheckout()`, for the `checkout.session.expired` webhook, deletes the pending order and its lines in one
+transaction and returns the deleted order. A pending order was never paid and holds no stock, so nothing else changes:
+Stripe is not called and no event is dispatched. An order that is no longer pending, or a session with no order,
+returns null and is left alone.
+
+## Events
+
+### Status changes
+
+After an order moves to another status and is saved, the service that moved it dispatches
+`Order\Event\OrderStatusChanged` through the PSR-14 `EventDispatcherInterface`:
+
+| Property | Holds |
+| --- | --- |
+| `order` | The `AbstractOrderEntity`, as saved |
+| `from` | The `OrderStatus` it had |
+| `to` | The `OrderStatus` it has now |
+| `at` | When it moved (a `DateTimeImmutable` from the clock, the time written to `updated`) |
+
+| Step | Event |
+| --- | --- |
+| `completeFromCheckoutSession()`, `Completed` | `pending` → `paid`, once: retries and revisits report `AlreadyCompleted` and dispatch nothing |
+| `completeFromCheckoutSession()`, `RefundedRace` | `pending` → `refunded`, one event (the order never stays `paid`) |
+| `markProcessing()`, `markDispatched()`, `markDelivered()`, `markAwaitingPickup()`, `markCollected()`, `cancelOrder()` | From the old status to the new one |
+| `refundOrder()` | Only the refund that moves the order to `refunded`; a partial refund keeps the status and dispatches no status change (it dispatches `RefundRecorded`, below) |
+| `completeFromCheckoutSession()`, any other outcome; `expireCheckout()` | No status change |
+
+### Refunds recorded
+
+After a refund, in part or in full, has been added to an order's `refundedAmount` and saved, the service that made it
+dispatches `Order\Event\RefundRecorded`:
+
+| Property | Holds |
+| --- | --- |
+| `order` | The `AbstractOrderEntity`, as saved |
+| `amount` | The `Money` this refund added to `refundedAmount` (not the running total, which is `order->getRefundedAmount()`) |
+| `full` | `true` when the order's refunds now add up to its total, also for the refund that settles what earlier ones left; `false` for a partial refund |
+| `at` | When it was recorded (a `DateTimeImmutable` from the clock, the time written to `updated`) |
+
+| Step | Event |
+| --- | --- |
+| `refundOrder()` | Every refund |
+| `cancelOrder()` on a `paid` or `processing` order | What was left of the total, `full` |
+| `completeFromCheckoutSession()`, `RefundedRace` | The total, `full` |
+| `completeFromCheckoutSession()`, the call that refunds a payment on a `cancelled` order (`RefundedCancelled`) | What was left of the total, `full`; later calls dispatch nothing |
+| `cancelOrder()` on a `pending` or `awaiting_pickup` order; `expireCheckout()` | Nothing |
+
+When a refund also moves the order (a closing `refundOrder()`, a cancel that refunds, a lost race),
+`OrderStatusChanged` is dispatched first and `RefundRecorded` after it. Send refund emails from `RefundRecorded` only,
+or the buyer gets two. A payment on a cancelled order changes no status, so it dispatches `RefundRecorded` alone. If
+the webhook and the thank-you page settle such an order at the same instant, the provider refunds once but each may
+dispatch the event.
+
+### Listening
+
+Listen to send the buyer's emails or record the order's timeline. The order is already saved when an event is
+dispatched, so a listener that throws does not undo the move or the refund; the exception reaches the caller, and any
+event that would have followed is not dispatched. Retrying a step that moved the order dispatches nothing more, but
+submitting a partial refund again is a second refund. Catch and log failures in the listener (an email that cannot be
+sent, say). Without an `EventDispatcherInterface` service in the container, the services use
+`Event\NullEventDispatcher`, which calls no listener (see [configuration](configuration.md#events)).
 
 ## Results
 

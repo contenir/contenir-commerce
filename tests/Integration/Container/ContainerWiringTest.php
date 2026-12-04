@@ -18,13 +18,16 @@ use Contenir\Commerce\Order\CheckoutService;
 use Contenir\Commerce\Order\CompletionOutcome;
 use Contenir\Commerce\Order\CompletionService;
 use Contenir\Commerce\Order\CustomerDetails;
+use Contenir\Commerce\Order\Event\OrderStatusChanged;
 use Contenir\Commerce\Order\FulfilmentService;
 use Contenir\Commerce\Order\ItemInventory;
 use Contenir\Commerce\Order\OrderManager;
+use Contenir\Commerce\Order\OrderStatus;
 use Contenir\Commerce\Order\PurchaseItem;
 use Contenir\Commerce\Payment\PaymentGatewayInterface;
 use Contenir\Commerce\Payment\StripeGateway;
 use Contenir\Commerce\Payment\UnconfiguredGateway;
+use Contenir\Commerce\Tests\TestAsset\Event\RecordingEventDispatcher;
 use Contenir\Commerce\Tests\TestAsset\Payment\FakePaymentGateway;
 use Contenir\Commerce\Tests\Trait\SqliteDatabaseTrait;
 use Contenir\Db\Model\ConfigProvider as DbModelConfigProvider;
@@ -36,7 +39,9 @@ use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Psr\Clock\ClockInterface;
+use Psr\EventDispatcher\EventDispatcherInterface;
 
+use function array_map;
 use function array_merge_recursive;
 
 /**
@@ -158,6 +163,40 @@ final class ContainerWiringTest extends TestCase
         );
 
         static::assertSame(3_500, $this->column('commerce_order', 'total', 'order_id', $order->getId()));
+    }
+
+    #[Test]
+    public function theWiredOrderServicesDispatchThroughTheContainersEventDispatcher(): void
+    {
+        $this->insertTote();
+        $events    = new RecordingEventDispatcher();
+        $gateway   = new FakePaymentGateway();
+        $container = $this->container([]);
+        $container->setService(PaymentGatewayInterface::class, $gateway);
+        $container->setService(EventDispatcherInterface::class, $events);
+        $checkout = $container->get(CheckoutService::class);
+        $order    = $checkout->createPendingOrder(
+            [new PurchaseItem(1, 'Tote bag', Money::fromCents(3_500))],
+            new CustomerDetails('Avery Buyer', 'avery@example.test'),
+        );
+        $checkout->beginCheckout($order, 'https://example.test/thanks', 'https://example.test/cart');
+        $gateway->completeSession('cs_fake_1', 'pi_fake_1');
+        $container->get(CompletionService::class)->completeFromCheckoutSession('cs_fake_1');
+
+        $container->get(FulfilmentService::class)->markDispatched($order);
+
+        static::assertSame(
+            [
+                [OrderStatus::Pending, OrderStatus::Paid],
+                [OrderStatus::Paid,    OrderStatus::Dispatched],
+            ],
+            array_map(
+                static fn(object $event): array => (
+                    $event instanceof OrderStatusChanged ? [$event->from, $event->to] : []
+                ),
+                $events->events,
+            ),
+        );
     }
 
     #[Override]
