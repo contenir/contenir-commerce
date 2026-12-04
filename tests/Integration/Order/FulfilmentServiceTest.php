@@ -21,6 +21,7 @@ use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
 use function array_map;
+use function array_slice;
 use function count;
 
 /**
@@ -31,6 +32,32 @@ use function count;
 final class FulfilmentServiceTest extends TestCase
 {
     use OrderServicesTrait;
+
+    /**
+     * @return array<string, array{OrderStatus}>
+     */
+    public static function cancellablePaidStatusProvider(): array
+    {
+        return [
+            'paid'            => [OrderStatus::Paid],
+            'processing'      => [OrderStatus::Processing],
+            'awaiting pickup' => [OrderStatus::AwaitingPickup],
+        ];
+    }
+
+    /**
+     * @return array<string, array{?string, ?string, ?string, ?string}>
+     */
+    public static function dispatchDetailsProvider(): array
+    {
+        return [
+            'carrier and tracking number' => ['Australia Post', 'AP123456789AU', 'Australia Post', 'AP123456789AU'],
+            'neither'                     => [null, null, null, null],
+            'padded'                      => ['  StarTrack ', ' ST-42  ', 'StarTrack', 'ST-42'],
+            'blank'                       => ['   ', '', null, null],
+            'tracking number only'        => [null, 'AP1', null, 'AP1'],
+        ];
+    }
 
     /**
      * @return array<string, array{int, int, string}>
@@ -58,8 +85,50 @@ final class FulfilmentServiceTest extends TestCase
     {
         return [
             'paid'            => [OrderStatus::Paid],
+            'processing'      => [OrderStatus::Processing],
+            'dispatched'      => [OrderStatus::Dispatched],
+            'delivered'       => [OrderStatus::Delivered],
             'awaiting pickup' => [OrderStatus::AwaitingPickup],
             'collected'       => [OrderStatus::Collected],
+        ];
+    }
+
+    /**
+     * @return array<string, array{string, OrderStatus, string}>
+     */
+    public static function refusedStepProvider(): array
+    {
+        return [
+            'processing a dispatched order'   => [
+                'markProcessing',
+                OrderStatus::Dispatched,
+                'Order cannot move from "dispatched" to "processing"',
+            ],
+            'dispatching a delivered order'   => [
+                'markDispatched',
+                OrderStatus::Delivered,
+                'Order cannot move from "delivered" to "dispatched"',
+            ],
+            'delivering a processing order'   => [
+                'markDelivered',
+                OrderStatus::Processing,
+                'Order cannot move from "processing" to "delivered"',
+            ],
+            'cancelling a dispatched order'   => [
+                'cancelOrder',
+                OrderStatus::Dispatched,
+                'Order cannot move from "dispatched" to "cancelled"',
+            ],
+            'cancelling a delivered order'    => [
+                'cancelOrder',
+                OrderStatus::Delivered,
+                'Order cannot move from "delivered" to "cancelled"',
+            ],
+            'awaiting pickup when processing' => [
+                'markAwaitingPickup',
+                OrderStatus::Processing,
+                'Order cannot move from "processing" to "awaiting_pickup"',
+            ],
         ];
     }
 
@@ -137,6 +206,25 @@ final class FulfilmentServiceTest extends TestCase
                 $this->orderRow(['status', 'refunded_amount', 'refunded_at', 'updated']),
                 $this->variantStock(1),
             ],
+        );
+    }
+
+    #[Test]
+    public function aPartialRefundTellsTheListenersNothingAndTheClosingRefundDoes(): void
+    {
+        $order = $this->paidOrder();
+        $this->fulfilment->refundOrder($order, Money::fromCents(50_000));
+        $partial = $this->events->moves();
+        $this->clock->moveTo('2026-08-23 16:00:00');
+
+        $this->fulfilment->refundOrder($order);
+
+        static::assertSame(
+            [
+                ['pending -> paid @ 2026-08-20 10:00:00'],
+                ['pending -> paid @ 2026-08-20 10:00:00', 'paid -> refunded @ 2026-08-23 16:00:00'],
+            ],
+            [$partial, $this->events->moves()],
         );
     }
 
@@ -291,6 +379,33 @@ final class FulfilmentServiceTest extends TestCase
         );
     }
 
+    #[DataProvider('refusedStepProvider')]
+    #[Test]
+    public function aStepTheLifecycleDoesNotAllowChangesNothing(
+        string $step,
+        OrderStatus $status,
+        string $message,
+    ): void {
+        $order         = $this->paidOrder();
+        $order->status = $status;
+        $this->em->save($order);
+
+        try {
+            $this->fulfilment->{$step}($order);
+            static::fail('Expected InvalidTransitionException');
+        } catch (InvalidTransitionException $e) {
+            static::assertSame(
+                [$message, $status->value, 1, []],
+                [
+                    $e->getMessage(),
+                    $this->orderRow(['status'])['status'],
+                    count($this->events->events),
+                    $this->gateway->refunds,
+                ],
+            );
+        }
+    }
+
     #[Test]
     public function aWebhookRetryAfterAPartialRefundRefundsNothingMore(): void
     {
@@ -303,14 +418,70 @@ final class FulfilmentServiceTest extends TestCase
         );
     }
 
+    #[DataProvider('cancellablePaidStatusProvider')]
     #[Test]
-    public function cancellingAPaidOrderLeavesItsCompleteSessionAlone(): void
+    public function cancellingAPaidOrderRefundsItInFull(OrderStatus $status): void
     {
-        $order = $this->paidOrder();
+        $order         = $this->paidOrder();
+        $order->status = $status;
+        $this->em->save($order);
+        $this->clock->moveTo('2026-08-21 12:00:00');
 
         $this->fulfilment->cancelOrder($order);
 
-        static::assertSame([[], 'cancelled'], [$this->gateway->expirations, $this->orderRow(['status'])['status']]);
+        static::assertSame(
+            [
+                [],
+                [[
+                    'paymentIntentId' => 'pi_fake_1',
+                    'amount'          => null,
+                    'idempotencyKey'  => 'contenir-commerce-staff-refund-pi_fake_1-0-283000',
+                ]],
+                [
+                    'status'          => 'cancelled',
+                    'refunded_amount' => 283_000,
+                    'refunded_at'     => '2026-08-21 12:00:00',
+                    'cancelled_at'    => '2026-08-21 12:00:00',
+                    'updated'         => '2026-08-21 12:00:00',
+                ],
+                ["{$status->value} -> cancelled @ 2026-08-21 12:00:00"],
+            ],
+            [
+                $this->gateway->expirations,
+                $this->gateway->refunds,
+                $this->orderRow(['status', 'refunded_amount', 'refunded_at', 'cancelled_at', 'updated']),
+                array_slice($this->events->moves(), offset: 1),
+            ],
+        );
+    }
+
+    #[Test]
+    public function cancellingAPaidOrderWithoutAPaymentIsRejected(): void
+    {
+        $order                        = $this->paidOrder();
+        $order->stripePaymentIntentId = null;
+
+        $this->expectException(PaymentFailedException::class);
+        $this->expectExceptionMessage('Order "ORD-2026-0001" has no Stripe payment to refund');
+
+        $this->fulfilment->cancelOrder($order);
+    }
+
+    #[Test]
+    public function cancellingAPartlyRefundedOrderRefundsWhatIsLeft(): void
+    {
+        $order = $this->paidOrder();
+        $this->fulfilment->refundOrder($order, Money::fromCents(50_000));
+
+        $this->fulfilment->cancelOrder($order);
+
+        static::assertSame(
+            [
+                'contenir-commerce-staff-refund-pi_fake_1-50000-233000',
+                ['status' => 'cancelled', 'refunded_amount' => 283_000],
+            ],
+            [$this->gateway->refunds[1]['idempotencyKey'], $this->orderRow(['status', 'refunded_amount'])],
+        );
     }
 
     #[Test]
@@ -342,6 +513,44 @@ final class FulfilmentServiceTest extends TestCase
                 $this->gateway->retrieveCheckoutSession('cs_fake_1')->status,
                 $this->orderRow(['status', 'cancelled_at', 'updated']),
             ],
+        );
+    }
+
+    #[Test]
+    public function cancellingAPendingOrderTellsTheListeners(): void
+    {
+        $order = $this->checkedOutOrder();
+
+        $this->fulfilment->cancelOrder($order);
+
+        static::assertSame(
+            [['pending -> cancelled @ 2026-08-20 10:00:00'], [], null],
+            [$this->events->moves(), $this->gateway->refunds, $this->orderRow(['refunded_at'])['refunded_at']],
+        );
+    }
+
+    #[DataProvider('dispatchDetailsProvider')]
+    #[Test]
+    public function dispatchingRecordsTheCarrierAndTrackingNumberWhenGiven(
+        ?string $carrier,
+        ?string $trackingNumber,
+        ?string $storedCarrier,
+        ?string $storedTrackingNumber,
+    ): void {
+        $order = $this->paidOrder();
+        $this->clock->moveTo('2026-08-22 08:30:00');
+
+        $this->fulfilment->markDispatched($order, $carrier, $trackingNumber);
+
+        static::assertSame(
+            [
+                'status'          => 'dispatched',
+                'carrier'         => $storedCarrier,
+                'tracking_number' => $storedTrackingNumber,
+                'dispatched_at'   => '2026-08-22 08:30:00',
+                'updated'         => '2026-08-22 08:30:00',
+            ],
+            $this->orderRow(['status', 'carrier', 'tracking_number', 'dispatched_at', 'updated']),
         );
     }
 
@@ -382,9 +591,78 @@ final class FulfilmentServiceTest extends TestCase
             [
                 ['status' => 'awaiting_pickup', 'updated' => '2026-08-21 09:00:00'],
                 ['status' => 'collected', 'collected_at' => '2026-08-22 14:00:00', 'updated' => '2026-08-22 14:00:00'],
+                [
+                    'pending -> paid @ 2026-08-20 10:00:00',
+                    'paid -> awaiting_pickup @ 2026-08-21 09:00:00',
+                    'awaiting_pickup -> collected @ 2026-08-22 14:00:00',
+                ],
             ],
-            [$awaiting, $this->orderRow(['status', 'collected_at', 'updated'])],
+            [$awaiting, $this->orderRow(['status', 'collected_at', 'updated']), $this->events->moves()],
         );
+    }
+
+    #[Test]
+    public function theShippingLifecycleReachesDeliveredAndTellsTheListenersEachStep(): void
+    {
+        $order = $this->paidOrder();
+        $this->clock->moveTo('2026-08-21 09:00:00');
+        $this->fulfilment->markProcessing($order);
+        $processing = $this->orderRow(['status', 'updated']);
+        $this->clock->moveTo('2026-08-22 08:30:00');
+        $this->fulfilment->markDispatched($order, 'Australia Post', 'AP123456789AU');
+        $this->clock->moveTo('2026-08-25 13:15:00');
+
+        $this->fulfilment->markDelivered($order);
+
+        static::assertSame(
+            [
+                ['status' => 'processing', 'updated' => '2026-08-21 09:00:00'],
+                [
+                    'status'        => 'delivered',
+                    'dispatched_at' => '2026-08-22 08:30:00',
+                    'delivered_at'  => '2026-08-25 13:15:00',
+                    'updated'       => '2026-08-25 13:15:00',
+                ],
+                [
+                    'pending -> paid @ 2026-08-20 10:00:00',
+                    'paid -> processing @ 2026-08-21 09:00:00',
+                    'processing -> dispatched @ 2026-08-22 08:30:00',
+                    'dispatched -> delivered @ 2026-08-25 13:15:00',
+                ],
+                [$order, $order, $order, $order],
+            ],
+            [
+                $processing,
+                $this->orderRow(['status', 'dispatched_at', 'delivered_at', 'updated']),
+                $this->events->moves(),
+                array_map(static fn(object $event): mixed => $event->order ?? null, $this->events->events),
+            ],
+        );
+    }
+
+    #[Test]
+    public function whenTheRefundFailsAPaidOrderIsNotCancelled(): void
+    {
+        $order = $this->paidOrder();
+        $this->gateway->failRefunds();
+
+        try {
+            $this->fulfilment->cancelOrder($order);
+            static::fail('Expected PaymentFailedException');
+        } catch (PaymentFailedException) {
+            static::assertSame(
+                [
+                    OrderStatus::Paid,
+                    ['status' => 'paid', 'refunded_amount' => 0, 'refunded_at' => null, 'cancelled_at' => null],
+                    ['pending -> paid @ 2026-08-20 10:00:00'],
+                ],
+                [
+                    $order->status,
+                    $this->orderRow(['status', 'refunded_amount', 'refunded_at', 'cancelled_at']),
+                    $this->events->moves(),
+                ],
+            );
+        }
     }
 
     #[Test]

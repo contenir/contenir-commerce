@@ -7,7 +7,6 @@ namespace Contenir\Commerce\Tests\Integration\Order;
 use Contenir\Commerce\Exception\OrderNotFoundException;
 use Contenir\Commerce\Exception\PaymentFailedException;
 use Contenir\Commerce\Order\CompletionOutcome;
-use Contenir\Commerce\Order\OrderStatus;
 use Contenir\Commerce\Tests\TestAsset\Payment\FakePaymentGateway;
 use Contenir\Commerce\Tests\Trait\OrderServicesTrait;
 use Override;
@@ -162,6 +161,16 @@ final class CompletionServiceTest extends TestCase
     }
 
     #[Test]
+    public function anUnpaidSessionTellsTheListenersNothing(): void
+    {
+        $this->checkedOutOrder();
+
+        $this->completion->completeFromCheckoutSession('cs_fake_1');
+
+        static::assertSame([], $this->events->events);
+    }
+
+    #[Test]
     public function aPaidSessionWithoutAPaymentIntentCannotBeRefundedForARace(): void
     {
         $this->paidOrder();
@@ -171,6 +180,31 @@ final class CompletionServiceTest extends TestCase
         $this->expectExceptionMessage('Order "ORD-2026-0002" has no Stripe payment to refund');
 
         $this->completion->completeFromCheckoutSession('cs_fake_2');
+    }
+
+    #[Test]
+    public function aPaymentThatLostTheRaceIsReportedAsOneMoveFromPendingToRefunded(): void
+    {
+        $this->paidOrder();
+        $this->secondBuyerPays();
+        $this->clock->moveTo('2026-08-20 11:00:00');
+
+        $this->completion->completeFromCheckoutSession('cs_fake_2');
+
+        static::assertSame(
+            ['pending -> paid @ 2026-08-20 10:00:00', 'pending -> refunded @ 2026-08-20 11:00:00'],
+            $this->events->moves(),
+        );
+    }
+
+    #[Test]
+    public function aRetriedCompletionTellsTheListenersNothingMore(): void
+    {
+        $this->paidOrder();
+
+        $this->completion->completeFromCheckoutSession('cs_fake_1');
+
+        static::assertSame(['pending -> paid @ 2026-08-20 10:00:00'], $this->events->moves());
     }
 
     #[Test]
@@ -255,6 +289,24 @@ final class CompletionServiceTest extends TestCase
     }
 
     #[Test]
+    public function completingTellsTheListenersTheSavedOrderIsPaid(): void
+    {
+        $this->checkedOutOrder();
+        $this->gateway->completeSession('cs_fake_1', 'pi_fake_1');
+        $this->clock->moveTo('2026-08-20 10:20:00');
+
+        $result = $this->completion->completeFromCheckoutSession('cs_fake_1');
+
+        static::assertSame(
+            [['pending -> paid @ 2026-08-20 10:20:00'], [$result->order]],
+            [
+                $this->events->moves(),
+                array_map(static fn(object $event): mixed => $event->order ?? null, $this->events->events),
+            ],
+        );
+    }
+
+    #[Test]
     public function completingUpdatesVariantsTheEntityManagerAlreadyHolds(): void
     {
         $held = $this->variants->find(1);
@@ -281,25 +333,59 @@ final class CompletionServiceTest extends TestCase
     }
 
     #[Test]
-    public function expiringACheckoutCancelsOnlyAPendingOrder(): void
+    public function expiringACheckoutDeletesThePendingOrderAndItsLines(): void
     {
-        $this->checkedOutOrder();
-        $this->clock->moveTo('2026-08-20 10:30:00');
+        $order = $this->checkedOutOrder();
 
-        $cancelled = $this->completion->expireCheckout('cs_fake_1');
+        $expired = $this->completion->expireCheckout('cs_fake_1');
 
         static::assertSame(
+            [$order, 0, 0, null, []],
             [
-                OrderStatus::Cancelled,
-                ['status' => 'cancelled', 'cancelled_at' => '2026-08-20 10:30:00', 'updated' => '2026-08-20 10:30:00'],
-                null,
-                null,
-            ],
-            [
-                $cancelled?->status,
-                $this->orderRow(['status', 'cancelled_at', 'updated']),
+                $expired,
+                $this->rowCount('commerce_order'),
+                $this->rowCount('commerce_order_item'),
                 $this->completion->expireCheckout('cs_fake_1'),
-                $this->completion->expireCheckout('cs_never_existed'),
+                $this->events->events,
+            ],
+        );
+    }
+
+    #[Test]
+    public function expiringACheckoutLeavesOtherOrdersAndTheirLinesAlone(): void
+    {
+        $this->paidOrder();
+        $this->secondBuyerPays();
+
+        $this->completion->expireCheckout('cs_fake_2');
+
+        static::assertSame(
+            [1, 2, 'paid'],
+            [
+                $this->rowCount('commerce_order'),
+                $this->rowCount('commerce_order_item'),
+                $this->orderRow(['status'])['status'],
+            ],
+        );
+    }
+
+    #[Test]
+    public function expiringACheckoutWithNoOrderDoesNothing(): void
+    {
+        static::assertNull($this->completion->expireCheckout('cs_never_existed'));
+    }
+
+    #[Test]
+    public function expiringTheCheckoutOfAPaidOrderKeepsIt(): void
+    {
+        $this->paidOrder();
+
+        static::assertSame(
+            [null, 'paid', 2],
+            [
+                $this->completion->expireCheckout('cs_fake_1'),
+                $this->orderRow(['status'])['status'],
+                $this->rowCount('commerce_order_item'),
             ],
         );
     }

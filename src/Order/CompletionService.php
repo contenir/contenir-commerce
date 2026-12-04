@@ -4,14 +4,18 @@ declare(strict_types=1);
 
 namespace Contenir\Commerce\Order;
 
+use Contenir\Commerce\Event\NullEventDispatcher;
 use Contenir\Commerce\Exception\InvalidTransitionException;
 use Contenir\Commerce\Exception\ItemUnavailableException;
 use Contenir\Commerce\Exception\OrderNotFoundException;
 use Contenir\Commerce\Exception\PaymentFailedException;
 use Contenir\Commerce\Model\Entity\AbstractOrderEntity;
+use Contenir\Commerce\Order\Event\OrderStatusChanged;
 use Contenir\Commerce\Payment\CheckoutSession;
 use Contenir\Commerce\Payment\PaymentGatewayInterface;
 use Contenir\Db\Model\Exception\ExceptionInterface as DbModelException;
+use DateTimeImmutable;
+use Psr\EventDispatcher\EventDispatcherInterface;
 use Throwable;
 
 /**
@@ -27,6 +31,10 @@ use Throwable;
  * issues carry idempotency keys, so a retry after a failure part-way
  * through never refunds twice.
  *
+ * Once a completion has moved an order and committed, OrderStatusChanged
+ * is dispatched: pending to paid, or pending to refunded when the payment
+ * lost the race for the last of an item.
+ *
  * @api
  */
 final readonly class CompletionService
@@ -36,6 +44,7 @@ final readonly class CompletionService
         private ItemInventory $inventory,
         private Refunder $refunder,
         private PaymentGatewayInterface $gateway,
+        private EventDispatcherInterface $events = new NullEventDispatcher(),
     ) {}
 
     /**
@@ -58,13 +67,15 @@ final readonly class CompletionService
     }
 
     /**
-     * checkout.session.expired: release the pending order. No stock was
-     * ever held and the session is already closed, so this is bookkeeping
-     * only. Returns null when there is no such order or it is no longer
-     * pending.
+     * checkout.session.expired: deletes the pending order and its lines.
+     * The buyer never paid, no stock or voucher was ever held and the
+     * session is already closed, so nothing else changes and no event is
+     * dispatched. Returns the deleted order, or null when there is no such
+     * order or it is no longer pending.
      *
-     * @throws InvalidTransitionException Never in practice: a pending order may always be cancelled.
+     * @throws OrderNotFoundException When the order has not been saved.
      * @throws DbModelException
+     * @throws Throwable Database errors, after rolling back.
      */
     public function expireCheckout(string $sessionId): ?AbstractOrderEntity
     {
@@ -73,11 +84,7 @@ final readonly class CompletionService
             return null;
         }
 
-        $now                = $this->store->now();
-        $order->status      = $order->status->transitionTo(OrderStatus::Cancelled);
-        $order->cancelledAt = $now;
-        $order->updated     = $now;
-        $this->store->save($order);
+        $this->store->deleteOrder($order);
 
         return $order;
     }
@@ -89,9 +96,12 @@ final readonly class CompletionService
      * @throws InvalidTransitionException
      * @throws DbModelException
      */
-    private function claimAndMarkPaid(AbstractOrderEntity $order, CheckoutSession $session, array $items): void
-    {
-        $now  = $this->store->now();
+    private function claimAndMarkPaid(
+        AbstractOrderEntity $order,
+        CheckoutSession $session,
+        array $items,
+        DateTimeImmutable $now,
+    ): void {
         $lost = $this->inventory->claim($items, $now);
         if ([] !== $lost) {
             throw ItemUnavailableException::forTitles($lost);
@@ -121,6 +131,7 @@ final readonly class CompletionService
         }
 
         $items = $this->store->purchaseItemsFor($order);
+        $now   = $this->store->now();
 
         try {
             $this->store->transactional(
@@ -129,24 +140,27 @@ final readonly class CompletionService
                  * @throws InvalidTransitionException
                  * @throws DbModelException
                  */
-                function () use ($order, $session, $items): void {
-                    $this->claimAndMarkPaid($order, $session, $items);
+                function () use ($order, $session, $items, $now): void {
+                    $this->claimAndMarkPaid($order, $session, $items, $now);
                 },
             );
         } catch (ItemUnavailableException $e) {
-            return $this->store->transactional(
-                /**
-                 * @throws PaymentFailedException
-                 * @throws InvalidTransitionException
-                 * @throws DbModelException
-                 */
-                fn(): CompletionResult => $this->refundRace($order, $session, $e->getTitles()),
-            );
+            return $this->settleLostClaim($order, $session, $e->getTitles(), $now);
         }
 
         $this->inventory->refresh($items);
+        $this->dispatchMoved($order, OrderStatus::Pending, $now);
 
         return new CompletionResult($order, CompletionOutcome::Completed);
+    }
+
+    /**
+     * Tells the listeners an order has moved from $from to its current
+     * status at $at.
+     */
+    private function dispatchMoved(AbstractOrderEntity $order, OrderStatus $from, DateTimeImmutable $at): void
+    {
+        $this->events->dispatch(new OrderStatusChanged($order, $from, $order->status, $at));
     }
 
     /**
@@ -163,8 +177,12 @@ final readonly class CompletionService
      * @throws InvalidTransitionException
      * @throws DbModelException
      */
-    private function refundRace(AbstractOrderEntity $order, CheckoutSession $session, array $lost): CompletionResult
-    {
+    private function refundRace(
+        AbstractOrderEntity $order,
+        CheckoutSession $session,
+        array $lost,
+        DateTimeImmutable $now,
+    ): CompletionResult {
         $this->store->refresh($order);
         if (OrderStatus::Pending !== $order->status) {
             return $this->settleSettled($order, $session->id);
@@ -173,7 +191,6 @@ final readonly class CompletionService
         $order->stripePaymentIntentId = $session->paymentIntentId;
         $this->refunder->refundInFull($order, 'race');
 
-        $now                   = $this->store->now();
         $order->status         = $order->status->transitionTo(OrderStatus::Paid)->transitionTo(OrderStatus::Refunded);
         $order->refundedAmount = $order->total;
         $order->paidAt         = $now;
@@ -214,6 +231,35 @@ final readonly class CompletionService
         $this->store->save($order);
 
         return new CompletionResult($order, CompletionOutcome::RefundedCancelled);
+    }
+
+    /**
+     * Refunds a payment that lost the race for an item, in its own
+     * transaction, and tells the listeners when the order moved.
+     *
+     * @param list<string> $lost
+     *
+     * @throws Throwable Database and payment errors, after rolling back.
+     */
+    private function settleLostClaim(
+        AbstractOrderEntity $order,
+        CheckoutSession $session,
+        array $lost,
+        DateTimeImmutable $now,
+    ): CompletionResult {
+        $result = $this->store->transactional(
+            /**
+             * @throws PaymentFailedException
+             * @throws InvalidTransitionException
+             * @throws DbModelException
+             */
+            fn(): CompletionResult => $this->refundRace($order, $session, $lost, $now),
+        );
+        if (CompletionOutcome::RefundedRace === $result->outcome) {
+            $this->dispatchMoved($order, OrderStatus::Pending, $now);
+        }
+
+        return $result;
     }
 
     /**

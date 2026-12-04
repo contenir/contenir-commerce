@@ -4,19 +4,25 @@ declare(strict_types=1);
 
 namespace Contenir\Commerce\Order;
 
+use Contenir\Commerce\Event\NullEventDispatcher;
 use Contenir\Commerce\Exception\InvalidArgumentException;
 use Contenir\Commerce\Exception\InvalidTransitionException;
 use Contenir\Commerce\Exception\PaymentFailedException;
 use Contenir\Commerce\Model\Entity\AbstractOrderEntity;
 use Contenir\Commerce\Money\Money;
+use Contenir\Commerce\Order\Event\OrderStatusChanged;
 use Contenir\Commerce\Payment\PaymentGatewayInterface;
 use Contenir\Db\Model\Exception\ExceptionInterface as DbModelException;
+use DateTimeImmutable;
+use Psr\EventDispatcher\EventDispatcherInterface;
 
-use function sprintf;
+use function trim;
 
 /**
- * The back-office steps staff take in the CMS: pickup, collection, refunds
- * and cancellation.
+ * The back-office steps staff take in the CMS: processing, dispatch,
+ * delivery, pickup, collection, refunds and cancellation. Each step that
+ * moves an order to another status dispatches OrderStatusChanged once the
+ * order is saved.
  *
  * @api
  */
@@ -26,37 +32,51 @@ final readonly class FulfilmentService
         private OrderStore $store,
         private Refunder $refunder,
         private PaymentGatewayInterface $gateway,
+        private EventDispatcherInterface $events = new NullEventDispatcher(),
     ) {}
 
     /**
-     * Cancels the order. A pending order whose checkout has begun has its
-     * checkout session expired first, so the buyer can no longer pay
-     * through it.
+     * Cancels the order.
      *
-     * If the session is already complete (the buyer paid, or a delayed
-     * payment is on its way), it cannot be expired; the order is cancelled
-     * all the same, and completing the session later refunds the payment in
-     * full (CompletionOutcome::RefundedCancelled). If the provider cannot
-     * be reached, the order is left as it was and the exception propagates,
-     * so that cancelling can be retried.
+     * A pending order whose checkout has begun has its checkout session
+     * expired first, so the buyer can no longer pay through it. If the
+     * session is already complete (the buyer paid, or a delayed payment is
+     * on its way), it cannot be expired; the order is cancelled all the
+     * same, and completing the session later refunds the payment in full
+     * (CompletionOutcome::RefundedCancelled).
+     *
+     * An order that has been paid (paid, processing or awaiting pickup) is
+     * first refunded what is left of its total through the payment
+     * provider, and is cancelled with refundedAmount at the total and
+     * refundedAt set. A dispatched order cannot be cancelled, only refunded.
+     *
+     * If the provider cannot be reached, the order is left as it was and the
+     * exception propagates, so that cancelling can be retried.
      *
      * @throws InvalidTransitionException When the order can no longer be cancelled.
-     * @throws PaymentFailedException When the checkout session could not be expired.
+     * @throws PaymentFailedException When the checkout session could not be expired, or the paid order could not be refunded.
+     * @throws InvalidArgumentException When the stored amounts are invalid.
      * @throws DbModelException
      */
     public function cancelOrder(AbstractOrderEntity $order): void
     {
-        $next      = $order->status->transitionTo(OrderStatus::Cancelled);
+        $from      = $order->status;
+        $next      = $from->transitionTo(OrderStatus::Cancelled);
+        $paid      = OrderStatus::Pending !== $from;
         $sessionId = $order->stripeCheckoutSessionId;
-        if (OrderStatus::Pending === $order->status && null !== $sessionId) {
+        if ($paid) {
+            $this->refunder->refundStaff($order, null);
+        }
+
+        if (! $paid && null !== $sessionId) {
             $this->gateway->expireCheckoutSession($sessionId);
         }
 
         $now                = $this->store->now();
         $order->status      = $next;
         $order->cancelledAt = $now;
-        $order->updated     = $now;
-        $this->store->save($order);
+        $order->refundedAt  = $paid ? $now : $order->refundedAt;
+        $this->saveMoved($order, $from, $now);
     }
 
     /**
@@ -65,9 +85,9 @@ final readonly class FulfilmentService
      */
     public function markAwaitingPickup(AbstractOrderEntity $order): void
     {
-        $order->status  = $order->status->transitionTo(OrderStatus::AwaitingPickup);
-        $order->updated = $this->store->now();
-        $this->store->save($order);
+        $from          = $order->status;
+        $order->status = $from->transitionTo(OrderStatus::AwaitingPickup);
+        $this->saveMoved($order, $from, $this->store->now());
     }
 
     /**
@@ -76,11 +96,58 @@ final readonly class FulfilmentService
      */
     public function markCollected(AbstractOrderEntity $order): void
     {
+        $from               = $order->status;
         $now                = $this->store->now();
-        $order->status      = $order->status->transitionTo(OrderStatus::Collected);
+        $order->status      = $from->transitionTo(OrderStatus::Collected);
         $order->collectedAt = $now;
-        $order->updated     = $now;
-        $this->store->save($order);
+        $this->saveMoved($order, $from, $now);
+    }
+
+    /**
+     * @throws InvalidTransitionException When the order is not dispatched.
+     * @throws DbModelException
+     */
+    public function markDelivered(AbstractOrderEntity $order): void
+    {
+        $from               = $order->status;
+        $now                = $this->store->now();
+        $order->status      = $from->transitionTo(OrderStatus::Delivered);
+        $order->deliveredAt = $now;
+        $this->saveMoved($order, $from, $now);
+    }
+
+    /**
+     * Records the dispatch time, and the carrier and tracking number when
+     * staff give them; they are trimmed, and blank ones are stored as null.
+     *
+     * @throws InvalidTransitionException When the order is not paid or processing.
+     * @throws DbModelException
+     */
+    public function markDispatched(
+        AbstractOrderEntity $order,
+        ?string $carrier = null,
+        ?string $trackingNumber = null,
+    ): void {
+        $from                  = $order->status;
+        $now                   = $this->store->now();
+        $carrier               = trim($carrier ?? '');
+        $trackingNumber        = trim($trackingNumber ?? '');
+        $order->status         = $from->transitionTo(OrderStatus::Dispatched);
+        $order->carrier        = '' === $carrier ? null : $carrier;
+        $order->trackingNumber = '' === $trackingNumber ? null : $trackingNumber;
+        $order->dispatchedAt   = $now;
+        $this->saveMoved($order, $from, $now);
+    }
+
+    /**
+     * @throws InvalidTransitionException When the order is not paid.
+     * @throws DbModelException
+     */
+    public function markProcessing(AbstractOrderEntity $order): void
+    {
+        $from          = $order->status;
+        $order->status = $from->transitionTo(OrderStatus::Processing);
+        $this->saveMoved($order, $from, $this->store->now());
     }
 
     /**
@@ -93,7 +160,8 @@ final readonly class FulfilmentService
      *
      * The idempotency key is derived from the payment, the amount refunded
      * before and this refund, so a retry after the order failed to save
-     * refunds once.
+     * refunds once. Only the refund that moves the order to refunded
+     * dispatches OrderStatusChanged.
      *
      * @throws PaymentFailedException When the order has no payment or the provider refuses the refund.
      * @throws InvalidTransitionException When the order cannot be refunded.
@@ -102,36 +170,33 @@ final readonly class FulfilmentService
      */
     public function refundOrder(AbstractOrderEntity $order, ?Money $amount = null): void
     {
-        $paymentIntentId = $this->refunder->paymentIntentOf($order);
-        $next            = $order->status->transitionTo(OrderStatus::Refunded);
-        $total           = $order->getTotal();
-        $refunded        = $order->getRefundedAmount();
-        $left            = $total->subtract($refunded);
-        $refund          = $amount ?? $left;
-        if ($refund->amount > $left->amount) {
-            throw new InvalidArgumentException(sprintf(
-                'Cannot refund %s on order "%s": only %s of its %s total is left to refund',
-                $refund->format(),
-                $order->orderRef,
-                $left->format(),
-                $total->format(),
-            ));
+        $this->refunder->paymentIntentOf($order);
+        $from = $order->status;
+        $next = $from->transitionTo(OrderStatus::Refunded);
+        $done = $this->refunder->refundStaff($order, $amount);
+        $now  = $this->store->now();
+        if (! $done) {
+            $order->updated = $now;
+            $this->store->save($order);
+
+            return;
         }
 
-        $this->gateway->refund(
-            $paymentIntentId,
-            $amount,
-            sprintf('contenir-commerce-staff-refund-%s-%d-%d', $paymentIntentId, $refunded->amount, $refund->amount),
-        );
+        $order->status     = $next;
+        $order->refundedAt = $now;
+        $this->saveMoved($order, $from, $now);
+    }
 
-        $now                   = $this->store->now();
-        $order->refundedAmount = $refunded->amount + $refund->amount;
-        $order->updated        = $now;
-        if ($refund->equals($left)) {
-            $order->status     = $next;
-            $order->refundedAt = $now;
-        }
-
+    /**
+     * Saves an order that has just moved from $from to its current status,
+     * then tells the listeners.
+     *
+     * @throws DbModelException
+     */
+    private function saveMoved(AbstractOrderEntity $order, OrderStatus $from, DateTimeImmutable $now): void
+    {
+        $order->updated = $now;
         $this->store->save($order);
+        $this->events->dispatch(new OrderStatusChanged($order, $from, $order->status, $now));
     }
 }
