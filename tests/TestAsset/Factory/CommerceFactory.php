@@ -9,6 +9,7 @@ use Contenir\Commerce\Model\Entity\ItemEntity;
 use Contenir\Commerce\Model\Entity\ItemVariantEntity;
 use Contenir\Commerce\Money\Money;
 use Contenir\Commerce\Order\CustomerDetails;
+use Contenir\Commerce\Order\DeliveryAddress;
 use Contenir\Commerce\Order\PurchaseItem;
 
 /**
@@ -19,6 +20,19 @@ final class CommerceFactory
     public static function customer(): CustomerDetails
     {
         return new CustomerDetails('Avery Buyer', 'avery@example.test', '0400 000 000', 'Will collect Saturday');
+    }
+
+    public static function deliveryAddress(string $country = 'AU'): DeliveryAddress
+    {
+        return new DeliveryAddress(
+            name: 'Avery Buyer',
+            addressLine1: '12 Wharf Road',
+            addressLine2: 'Unit 4',
+            suburb: 'Fitzroy',
+            state: 'VIC',
+            postcode: '3065',
+            country: $country,
+        );
     }
 
     public static function item(

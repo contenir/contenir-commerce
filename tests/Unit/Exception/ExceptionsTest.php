@@ -13,6 +13,7 @@ use Contenir\Commerce\Exception\OrderNotFoundException;
 use Contenir\Commerce\Exception\OverflowException;
 use Contenir\Commerce\Exception\PaymentFailedException;
 use Contenir\Commerce\Exception\PurchaseItemMismatchException;
+use Contenir\Commerce\Exception\UnshippableException;
 use Contenir\Commerce\Money\Money;
 use Contenir\Commerce\Order\OrderStatus;
 use Contenir\Commerce\Order\PurchaseItem;
@@ -121,6 +122,10 @@ final class ExceptionsTest extends TestCase
                 PurchaseItemMismatchException::forLabel(new PurchaseItem(7, 'Rip Tide', Money::fromCents(1_000)), 'A3'),
                 'Variant 7 of "Rip Tide" is labelled "A3", not ""',
             ],
+            'unshippable titles'     => [
+                UnshippableException::forTitles('NZ', ['Tote bag', 'Rip Tide']),
+                'Cannot be shipped to NZ: Tote bag, Rip Tide',
+            ],
             'invalid argument'       => [
                 new InvalidArgumentException('bad'),
                 'bad',
@@ -157,6 +162,14 @@ final class ExceptionsTest extends TestCase
             ['Rip Tide', 'Moonah Study'],
             ItemUnavailableException::forTitles(['Rip Tide', 'Moonah Study'])->getTitles(),
         );
+    }
+
+    #[Test]
+    public function anUnshippableExceptionCarriesTheCountryAndTitles(): void
+    {
+        $exception = UnshippableException::forTitles('NZ', ['Tote bag', 'Rip Tide']);
+
+        static::assertSame(['NZ', ['Tote bag', 'Rip Tide']], [$exception->getCountry(), $exception->getTitles()]);
     }
 
     #[Test]

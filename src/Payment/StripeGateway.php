@@ -7,6 +7,7 @@ namespace Contenir\Commerce\Payment;
 use Contenir\Commerce\Config\CommerceSettings;
 use Contenir\Commerce\Exception\PaymentFailedException;
 use Contenir\Commerce\Money\Money;
+use Contenir\Commerce\Shipping\ShippingOption;
 use Override;
 use Psr\Clock\ClockInterface;
 use Stripe\Checkout\Session;
@@ -61,6 +62,10 @@ final readonly class StripeGateway implements PaymentGatewayInterface
 
         if ([] !== $request->metadata) {
             $params['metadata'] = $request->metadata;
+        }
+
+        if (null !== $request->shipping) {
+            $params['shipping_options'] = [$this->toStripeShippingOption($request->shipping)];
         }
 
         try {
@@ -168,6 +173,23 @@ final readonly class StripeGateway implements PaymentGatewayInterface
                 'currency'     => strtolower($this->currency),
                 'unit_amount'  => $item->price->amount,
                 'product_data' => $productData,
+            ],
+        ];
+    }
+
+    /**
+     * @return array{shipping_rate_data: array{type: 'fixed_amount', display_name: string, fixed_amount: array{amount: int, currency: string}}}
+     */
+    private function toStripeShippingOption(ShippingOption $shipping): array
+    {
+        return [
+            'shipping_rate_data' => [
+                'type'         => 'fixed_amount',
+                'display_name' => $shipping->label,
+                'fixed_amount' => [
+                    'amount'   => $shipping->charge->amount,
+                    'currency' => strtolower($this->currency),
+                ],
             ],
         ];
     }

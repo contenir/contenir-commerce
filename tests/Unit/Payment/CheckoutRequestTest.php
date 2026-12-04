@@ -48,7 +48,7 @@ final class CheckoutRequestTest extends TestCase
     }
 
     #[Test]
-    public function defaultsToNoEmailNoMetadataAndThirtyMinutes(): void
+    public function defaultsToNoEmailNoMetadataThirtyMinutesAndNoShipping(): void
     {
         $request = new CheckoutRequest(
             [new CheckoutLineItem('Coastal Dawn', Money::fromCents(185_000))],
@@ -56,10 +56,11 @@ final class CheckoutRequestTest extends TestCase
             'https://example.test/cart',
         );
 
-        static::assertSame([null, [], 30], [
+        static::assertSame([null, [], 30, null], [
             $request->customerEmail,
             $request->metadata,
             $request->expiresAfterMinutes,
+            $request->shipping,
         ]);
     }
 

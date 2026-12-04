@@ -7,6 +7,7 @@ namespace Contenir\Commerce\Model\Entity;
 use Contenir\Commerce\Exception\InvalidArgumentException;
 use Contenir\Commerce\Exception\OrderNotFoundException;
 use Contenir\Commerce\Money\Money;
+use Contenir\Commerce\Order\DeliveryAddress;
 use Contenir\Commerce\Order\OrderStatus;
 use Contenir\Db\Model\Collection;
 use Contenir\Db\Model\Mapping\Column;
@@ -46,6 +47,30 @@ abstract class AbstractOrderEntity
     #[Column('customer_phone')]
     public ?string $customerPhone = null;
 
+    #[Column('delivery_name')]
+    public ?string $deliveryName = null;
+
+    #[Column('delivery_address_1')]
+    public ?string $deliveryAddress1 = null;
+
+    #[Column('delivery_address_2')]
+    public ?string $deliveryAddress2 = null;
+
+    #[Column('delivery_suburb')]
+    public ?string $deliverySuburb = null;
+
+    #[Column('delivery_state')]
+    public ?string $deliveryState = null;
+
+    #[Column('delivery_postcode')]
+    public ?string $deliveryPostcode = null;
+
+    /**
+     * The delivery address's two-letter country code; null for an order that is not shipped.
+     */
+    #[Column('delivery_country')]
+    public ?string $deliveryCountry = null;
+
     #[Column]
     public OrderStatus $status = OrderStatus::Pending;
 
@@ -54,6 +79,12 @@ abstract class AbstractOrderEntity
      */
     #[Column]
     public int $total = 0;
+
+    /**
+     * The tax-inclusive shipping charge in cents, included in the total.
+     */
+    #[Column('shipping_charge')]
+    public int $shippingCharge = 0;
 
     /**
      * The tax included in the total, in cents, at the rate configured when the order was created.
@@ -108,6 +139,17 @@ abstract class AbstractOrderEntity
     public Collection $items;
 
     /**
+     * The delivery address, or null for an order that is not shipped (no
+     * delivery country).
+     *
+     * @throws InvalidArgumentException When the stored address is incomplete or its country malformed.
+     */
+    public function getDeliveryAddress(): ?DeliveryAddress
+    {
+        return null === $this->deliveryCountry ? null : $this->deliveryAddressTo($this->deliveryCountry);
+    }
+
+    /**
      * @throws InvalidArgumentException When the stored amount is negative.
      */
     public function getGstAmount(): Money
@@ -134,8 +176,47 @@ abstract class AbstractOrderEntity
     /**
      * @throws InvalidArgumentException When the stored amount is negative.
      */
+    public function getShippingCharge(): Money
+    {
+        return Money::fromCents($this->shippingCharge);
+    }
+
+    /**
+     * @throws InvalidArgumentException When the stored amount is negative.
+     */
     public function getTotal(): Money
     {
         return Money::fromCents($this->total);
+    }
+
+    /**
+     * Copies the address into the delivery columns. The shipping charge is
+     * not recalculated.
+     */
+    public function setDeliveryAddress(DeliveryAddress $address): void
+    {
+        $this->deliveryName     = $address->name;
+        $this->deliveryAddress1 = $address->addressLine1;
+        $this->deliveryAddress2 = $address->addressLine2;
+        $this->deliverySuburb   = $address->suburb;
+        $this->deliveryState    = $address->state;
+        $this->deliveryPostcode = $address->postcode;
+        $this->deliveryCountry  = $address->country;
+    }
+
+    /**
+     * @throws InvalidArgumentException When the stored address is incomplete or its country malformed.
+     */
+    private function deliveryAddressTo(string $country): DeliveryAddress
+    {
+        return new DeliveryAddress(
+            (string) $this->deliveryName,
+            (string) $this->deliveryAddress1,
+            $this->deliveryAddress2,
+            (string) $this->deliverySuburb,
+            $this->deliveryState,
+            $this->deliveryPostcode,
+            $country,
+        );
     }
 }

@@ -51,6 +51,13 @@ abstract class AbstractItemVariantEntity
     #[Column]
     public ?int $stock = null;
 
+    /**
+     * The shipping class the variant ships as; null when it has none, and
+     * so cannot be shipped by the rate table.
+     */
+    #[Column('shipping_class_id')]
+    public ?int $shippingClassId = null;
+
     #[Column]
     public int $sequence = 0;
 

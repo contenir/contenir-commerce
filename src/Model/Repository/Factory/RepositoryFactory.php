@@ -22,6 +22,10 @@ use Contenir\Commerce\Model\Repository\ItemRepository;
 use Contenir\Commerce\Model\Repository\ItemVariantRepository;
 use Contenir\Commerce\Model\Repository\OrderItemRepository;
 use Contenir\Commerce\Model\Repository\OrderRepository;
+use Contenir\Commerce\Model\Repository\ShippingClassRepository;
+use Contenir\Commerce\Model\Repository\ShippingRateRepository;
+use Contenir\Commerce\Model\Repository\ShippingZoneCountryRepository;
+use Contenir\Commerce\Model\Repository\ShippingZoneRepository;
 use Contenir\Db\Model\EntityManager;
 use Contenir\Db\Model\Exception\ExceptionInterface as DbModelException;
 use Contenir\Db\Model\Repository;
@@ -31,11 +35,13 @@ use Psr\Container\ContainerExceptionInterface;
 use Psr\Container\ContainerInterface;
 
 /**
- * Builds the five repositories over the container's EntityManager, each for
- * the entity class configured under "contenir_commerce": "item_entity",
+ * Builds the repositories over the container's EntityManager. The item,
+ * variant, order, order item and email log repositories hydrate the entity
+ * class configured under "contenir_commerce": "item_entity",
  * "item_variant_entity", "order_entity", "order_item_entity" and
- * "email_log_entity". Without a key the repository hydrates the package's
- * default entity.
+ * "email_log_entity"; without a key, the package's default entity. The
+ * four shipping repositories always hydrate the package's shipping
+ * entities.
  *
  * ItemVariantRepository also gets the database adapter the EntityManager
  * runs on (the service named by "contenir_db_model.adapter", AdapterInterface
@@ -85,7 +91,7 @@ final class RepositoryFactory
                 $em,
                 $config->className('item_entity', AbstractItemEntity::class, ItemEntity::class),
             ),
-            ItemVariantRepository::class => $this->variants($container, $em, $config),
+            ItemVariantRepository::class         => $this->variants($container, $em, $config),
             OrderRepository::class => new OrderRepository(
                 $em,
                 $config->className('order_entity', AbstractOrderEntity::class, OrderEntity::class),
@@ -98,7 +104,11 @@ final class RepositoryFactory
                 $em,
                 $config->className('email_log_entity', AbstractEmailLogEntity::class, EmailLogEntity::class),
             ),
-            default                      => throw ConfigurationException::unknownRepository($requestedName),
+            ShippingZoneRepository::class        => new ShippingZoneRepository($em),
+            ShippingZoneCountryRepository::class => new ShippingZoneCountryRepository($em),
+            ShippingClassRepository::class       => new ShippingClassRepository($em),
+            ShippingRateRepository::class        => new ShippingRateRepository($em),
+            default                              => throw ConfigurationException::unknownRepository($requestedName),
         };
     }
 }
