@@ -102,6 +102,7 @@ final class ConcurrentCompletionTest extends TestCase
                 [],
                 'paid',
                 [0, '2026-08-20 10:00:00'],
+                [['pending -> paid @ 2026-08-20 10:00:00'], []],
             ],
             [
                 $webhook instanceof CompletionResult ? $webhook->outcome : null,
@@ -109,6 +110,7 @@ final class ConcurrentCompletionTest extends TestCase
                 $this->gateway->refunds,
                 $this->orderStatus(1),
                 $this->variantRow(1),
+                [$this->first->events->moves(), $this->second->events->moves()],
             ],
         );
     }

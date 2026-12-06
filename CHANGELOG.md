@@ -6,9 +6,37 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased] - 2026-10-19
 
-Partial refunds, and shipping. See "After 2.0.0-RC3" in [UPGRADE-2.0.md](UPGRADE-2.0.md).
+Partial refunds; shipping statuses, dispatch details, status and refund events; and shipping. See "After
+2.0.0-RC3" in [UPGRADE-2.0.md](UPGRADE-2.0.md).
 
 ### Added
+
+- `OrderStatus::Processing`, `Dispatched` and `Delivered` (`processing`, `dispatched`, `delivered`), labelled
+  "Processing", "Dispatched" and "Delivered". `paid` may move to `processing` or `dispatched`, `processing` to
+  `dispatched`, `refunded` or `cancelled`, `dispatched` to `delivered` or `refunded`, and `delivered` to
+  `refunded`. The pickup statuses are unchanged.
+- `FulfilmentService::markProcessing()`, `markDispatched(order, ?carrier, ?trackingNumber)` and `markDelivered()`.
+- `AbstractOrderEntity::$carrier`, `$trackingNumber`, `$dispatchedAt` and `$deliveredAt` (the `carrier`,
+  `tracking_number`, `dispatched_at` and `delivered_at` columns). **The `commerce_order` table needs the new
+  columns** (MySQL):
+
+  ```sql
+  ALTER TABLE commerce_order
+    ADD carrier varchar(255) DEFAULT NULL AFTER staff_notes,
+    ADD tracking_number varchar(255) DEFAULT NULL AFTER carrier,
+    ADD dispatched_at datetime DEFAULT NULL AFTER paid_at,
+    ADD delivered_at datetime DEFAULT NULL AFTER dispatched_at;
+  ```
+
+- `Order\Event\OrderStatusChanged` (`order`, `from`, `to`, `at`), dispatched through the PSR-14
+  `EventDispatcherInterface` after every status change `CompletionService` and `FulfilmentService` make, and
+  `Event\NullEventDispatcher`, used when the container has no dispatcher. `CompletionService` and
+  `FulfilmentService` take the dispatcher as an optional last constructor argument. Requires
+  `psr/event-dispatcher` 1.x.
+- `Order\Event\RefundRecorded` (`order`, `amount`, `full`, `at`), dispatched through the same dispatcher after every
+  refund is saved: each `refundOrder()`, partial or not, a `cancelOrder()` that refunds, and the refunds completion
+  issues for a lost race or a payment on a cancelled order. Where the status changes too, `OrderStatusChanged` comes
+  first.
 
 - `AbstractOrderEntity::$refundedAmount` (the `refunded_amount` column, in cents) and `getRefundedAmount(): Money`:
   how much of the order has been refunded so far. **The `commerce_order` table needs the new column** (MySQL):
@@ -50,6 +78,12 @@ Partial refunds, and shipping. See "After 2.0.0-RC3" in [UPGRADE-2.0.md](UPGRADE
 
 ### Changed
 
+- **Breaking:** cancelling a `paid` (or the new `processing`) order refunds what is left of it through the gateway,
+  and records `refundedAmount` at the total and `refundedAt`; a refund that fails leaves the order as it was. Before,
+  a paid order was cancelled and the payment kept. Cancelling an `awaiting_pickup` order is unchanged.
+- **Breaking:** `expireCheckout()` deletes the pending order and its lines instead of cancelling it, and returns the
+  deleted order.
+- Code that matches over every `OrderStatus` case needs arms for the three new cases.
 - `refundOrder()` sends the idempotency key `contenir-commerce-staff-refund-<payment intent>-<refunded before>-<amount
   in cents>`, so retrying a refund whose order failed to save refunds once.
 - The refunds completion issues for a lost race (`RefundedRace`) and a cancelled order (`RefundedCancelled`) set

@@ -4,27 +4,94 @@
 and the `v0.*` tags under the old name, `contenir/commerce`.
 
 From 0.2 to 2.0.0-RC2 the database tables and columns are unchanged. 2.0.0-RC3 replaces the gallery's artworks with
-items and variants, and renames the order tables, and after RC3 `commerce_order` gains `refunded_amount`, the
-delivery address and the shipping charge, `item_variant` gains its shipping class, and the rate table's four tables
-are new: see below.
+items and variants, and renames the order tables, and after RC3 `commerce_order` gains `refunded_amount`, `carrier`,
+`tracking_number`, `dispatched_at`, `delivered_at`, the delivery address and the shipping charge, `item_variant` gains its
+shipping class, and the rate table's four tables are new: see below.
 
 ## After 2.0.0-RC3
 
 ### Partial refunds
 
 `refundOrder()` used to move an order to `refunded` whatever the amount. It now records each refund in the order's new
-`refundedAmount` and keeps the order's status (`paid`, `awaiting_pickup` or `collected`) until its refunds add up to
+`refundedAmount` and keeps the order's status (`paid`, `awaiting_pickup` or `collected`, and the shipping statuses below) until its refunds add up to
 the total; that refund moves the order to `refunded` and sets `refundedAt`. A null amount refunds what is left, and an
 amount larger than what is left throws `InvalidArgumentException` before Stripe is called. Show `refundedAmount`
 beside the status wherever staff see a partly refunded order. See [docs/orders.md](docs/orders.md#refunds).
 
+### Shipping statuses
+
+`OrderStatus` gains `Processing`, `Dispatched` and `Delivered`, beside the pickup statuses, which are unchanged:
+
+| From | May now also move to |
+| --- | --- |
+| `paid` | `processing`, `dispatched` |
+| `processing` (new) | `dispatched`, `refunded`, `cancelled` |
+| `dispatched` (new) | `delivered`, `refunded` |
+| `delivered` (new) | `refunded` |
+
+`FulfilmentService` takes the new steps: `markProcessing()`, `markDispatched($order, ?$carrier, ?$trackingNumber)`
+(which records `dispatchedAt`, and the carrier and tracking number when given) and `markDelivered()` (which records
+`deliveredAt`). `OrderManager` does not offer them; inject `FulfilmentService` where staff dispatch orders.
+
+Code of your own that matches over every `OrderStatus` case (labels, badges, filters) needs arms for the new cases.
+If your `commerce_order.status` column is an `enum` rather than a string, add the new values (below).
+
+### Events
+
+`CompletionService` and `FulfilmentService` dispatch `Order\Event\OrderStatusChanged` after every status change, and
+`Order\Event\RefundRecorded` after every refund, through the PSR-14 `EventDispatcherInterface`. The factories take the dispatcher from the container when it has
+one and use `Event\NullEventDispatcher` otherwise, so a site that does not listen needs no change. If you construct
+either service yourself, the dispatcher is an optional last argument:
+
+```php
+new CompletionService($store, $inventory, $refunder, $gateway, $dispatcher);
+new FulfilmentService($store, $refunder, $gateway, $dispatcher);
+```
+
+See [docs/orders.md](docs/orders.md#events) for which steps dispatch what.
+
+### Cancelling a paid order refunds it
+
+`cancelOrder()` on a `paid` order (or a `processing` one) now refunds what is left of it through the gateway before
+cancelling, and records `refundedAmount` at the total and `refundedAt`. If the refund fails (`PaymentFailedException`),
+the order is not cancelled. Before, a paid order was cancelled and the payment kept; a site that refunded by hand after
+cancelling should stop doing so. Cancelling a pending or `awaiting_pickup` order is unchanged.
+
+### Expired checkouts delete their order
+
+`expireCheckout()`, for Stripe's `checkout.session.expired` webhook, deletes the pending order and its lines instead
+of moving the order to `cancelled`, and returns the deleted order. A pending order was never paid and holds no stock.
+If anything of yours refers to `commerce_order` rows by id (a foreign key without `ON DELETE CASCADE`, say), make sure
+it does not block deleting a pending order. Orders already cancelled this way stay as they are; delete them yourself if
+you do not want to keep them:
+
+```sql
+DELETE i FROM commerce_order_item i JOIN commerce_order o ON o.order_id = i.order_id
+  WHERE o.status = 'cancelled' AND o.paid_at IS NULL;
+DELETE FROM commerce_order WHERE status = 'cancelled' AND paid_at IS NULL;
+```
+
 ### Database
 
-Add the column, and record the orders already refunded as refunded in full (MySQL):
+Add the columns, and record the orders already refunded as refunded in full (MySQL):
 
 ```sql
 ALTER TABLE commerce_order ADD refunded_amount int unsigned NOT NULL DEFAULT 0 AFTER gst_amount;
 UPDATE commerce_order SET refunded_amount = total WHERE refunded_at IS NOT NULL;
+
+ALTER TABLE commerce_order
+  ADD carrier varchar(255) DEFAULT NULL AFTER staff_notes,
+  ADD tracking_number varchar(255) DEFAULT NULL AFTER carrier,
+  ADD dispatched_at datetime DEFAULT NULL AFTER paid_at,
+  ADD delivered_at datetime DEFAULT NULL AFTER dispatched_at;
+```
+
+With an `enum` status column, also:
+
+```sql
+ALTER TABLE commerce_order MODIFY status enum(
+  'pending', 'paid', 'processing', 'dispatched', 'delivered', 'awaiting_pickup', 'collected', 'refunded', 'cancelled'
+) NOT NULL DEFAULT 'pending';
 ```
 
 `refunded_at` is set on every order the package has refunded: `refunded` ones, and `cancelled` ones whose late
@@ -372,7 +439,7 @@ Every concrete class is `final` in 2.0 (entities and repositories were open in 0
 | `Order\CompletionResult`, `Order\CustomerDetails`, `Order\PurchaseItem` | `readonly` classes; same constructors |
 | `Order\Factory\OrderManagerFactory` | Builds the façade from the three order services |
 | `Order\OrderManager` | A façade with the same methods; constructor `(CheckoutService, CompletionService, FulfilmentService)` |
-| `Order\OrderStatus` | Unchanged |
+| `Order\OrderStatus` | Unchanged to RC3; gains `Processing`, `Dispatched` and `Delivered` after RC3 |
 | `Payment\CheckoutLineItem` | `readonly`; same constructor |
 | `Payment\CheckoutRequest` | `readonly`; adds `MIN_EXPIRY_MINUTES`/`MAX_EXPIRY_MINUTES`; rejects over 1,440 minutes |
 | `Payment\CheckoutSession` | `readonly`; adds a sixth constructor argument `?string $paymentStatus`, `isPaid()` and the `STATUS_COMPLETE`/`PAYMENT_STATUS_PAID` constants |
@@ -447,9 +514,9 @@ Criteria and ordering use **property** names: `['artwork_id' => 1]` becomes `['a
 | `createPendingOrder(list<PurchaseItem>, CustomerDetails)` | Same; one transaction; rejects a work listed twice and an item whose price differs from the artwork's |
 | `beginCheckout(OrderEntity, string, string)` | Same; refuses an order that is not pending or already has a session; re-checks availability |
 | `completeFromCheckoutSession(string)` | Same; fulfils only paid sessions; refunds payments for cancelled orders |
-| `expireCheckout(string)` | Unchanged |
+| `expireCheckout(string)` | Unchanged to RC3; deletes the pending order after RC3 (see "After 2.0.0-RC3") |
 | `markAwaitingPickup(OrderEntity)`, `markCollected(OrderEntity)` | Unchanged |
-| `cancelOrder(OrderEntity)` | Same; expires the checkout session of a pending order first |
+| `cancelOrder(OrderEntity)` | Same; expires the checkout session of a pending order first; refunds a paid order after RC3 (see "After 2.0.0-RC3") |
 | `refundOrder(OrderEntity, ?Money)` | Refunds in parts: the order keeps its status until its refunds add up to the total (see "After 2.0.0-RC3"); the no-payment error is `PaymentFailedException` |
 | `purchaseItemsFor(OrderEntity)` | Unchanged |
 
@@ -485,6 +552,8 @@ Properties are typed, camelCase and mapped to the same snake_case columns. Unlis
 | `stripe_checkout_session_id`, `stripe_payment_intent_id` | `stripeCheckoutSessionId`, `stripePaymentIntentId` |
 | `customer_notes`, `staff_notes` | `customerNotes`, `staffNotes` |
 | `paid_at`, `collected_at`, `refunded_at`, `cancelled_at` | `paidAt`, `collectedAt`, `refundedAt`, `cancelledAt` |
+| (none) | `carrier`, `trackingNumber` (`?string`, columns `carrier`, `tracking_number`, after RC3) |
+| (none) | `dispatchedAt`, `deliveredAt` (columns `dispatched_at`, `delivered_at`, after RC3) |
 | `items` (array) | `items` (`Collection<OrderItemEntity>`, ordered by id) |
 
 #### `OrderItemEntity` (`gallery_order_item`)

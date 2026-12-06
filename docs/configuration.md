@@ -17,6 +17,9 @@
 | `PaymentGatewayInterface` | `Payment\Factory\StripeGatewayFactory`: `StripeGateway`, or `UnconfiguredGateway` without a key |
 | `SystemClock` (alias `Psr\Clock\ClockInterface`) | invokable |
 
+`CompletionServiceFactory` and `FulfilmentServiceFactory` also take `Psr\EventDispatcher\EventDispatcherInterface`
+when the container has it (see [events](#events)); the package does not register one.
+
 `Contenir\Commerce\Module::getConfig()` returns the same services under `service_manager` for laminas-mvc.
 
 The `EntityManager` comes from contenir-db-model's `ConfigProvider` or module, configured under
@@ -27,6 +30,26 @@ container services.
 
 Override any service in your own `dependencies` (or `service_manager`). To use your application's clock, alias
 `Psr\Clock\ClockInterface` to it; every time the package records comes from that service.
+
+### Events
+
+The order services dispatch `Order\Event\OrderStatusChanged` after every status change and
+`Order\Event\RefundRecorded` after every refund (see [orders](orders.md#events)) through the container's PSR-14
+`EventDispatcherInterface` service. Register any
+PSR-14 dispatcher under that name to receive them:
+
+```php
+'dependencies' => [
+    'factories' => [
+        Psr\EventDispatcher\EventDispatcherInterface::class => App\Event\EventDispatcherFactory::class,
+    ],
+],
+```
+
+Without that service the services use `Event\NullEventDispatcher`, which calls no listener, so sites that do not
+listen need no change. A service under that name that is not an `EventDispatcherInterface` throws
+`Exception\ConfigurationException`. Constructing `CompletionService` or `FulfilmentService` yourself, pass the
+dispatcher as the last argument; it defaults to `NullEventDispatcher`.
 
 ### Injecting one order service
 

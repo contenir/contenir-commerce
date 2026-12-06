@@ -60,8 +60,9 @@ reports `NotPaid` until then. Handle these webhook events:
 | `checkout.session.async_payment_failed` | `expireCheckout($session->id)` |
 | `checkout.session.expired` | `expireCheckout($session->id)` |
 
-Verify the webhook signature first (`Stripe\Webhook::constructEvent()`); the package does not receive webhooks
-itself.
+Both `expireCheckout()` events delete the order if it is still pending: it was never paid (see
+[orders](orders.md#expired-checkouts)). Verify the webhook signature first (`Stripe\Webhook::constructEvent()`); the
+package does not receive webhooks itself.
 
 ## Without a secret key
 

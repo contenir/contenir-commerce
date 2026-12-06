@@ -9,8 +9,10 @@ The commerce domain for [Contenir](https://github.com/contenir) sites, built on
 [contenir-db-model 2](https://github.com/contenir/contenir-db-model):
 
 - **orders** and their lifecycle (`CheckoutService`, `CompletionService`, `FulfilmentService`, and the `OrderManager`
-  façade over them; `OrderStatus`): pending, paid, awaiting pickup, collected, refunded, cancelled, with every
-  transition enforced;
+  façade over them; `OrderStatus`): pending, paid, then processing, dispatched (with an optional carrier and tracking
+  number) and delivered for shipped orders, or awaiting pickup and collected for pickup, and refunded and cancelled,
+  with every transition enforced, a PSR-14 `OrderStatusChanged` event after each one and a `RefundRecorded` event
+  after each refund, partial or full;
 - **items** and their **variants**: anything a site sells (an artwork, a print size, a treatment), each variant with
   its own price and stock. Availability is checked when an order is created and when checkout begins, prices are
   checked against the stored variant, and stock is claimed atomically when payment completes, so the last unit sells
@@ -33,6 +35,7 @@ Mezzio plumbing of its own. Version 2.0 is not compatible with 0.2; see [UPGRADE
 - PHP 8.3, 8.4 or 8.5
 - contenir/contenir-db-model 2.x (on php-db/phpdb 0.6, with a platform package such as `php-db/phpdb-mysql`)
 - stripe/stripe-php 22.x
+- psr/event-dispatcher 1.x (an implementation is optional: without one, no listener is called)
 - Any PSR-11 container, for the optional factories
 
 ## Install
@@ -64,6 +67,7 @@ configuration automatically. contenir-db-model's own `ConfigProvider` or module 
 use Contenir\Commerce\Money\Money;
 use Contenir\Commerce\Order\CustomerDetails;
 use Contenir\Commerce\Order\DeliveryAddress;
+use Contenir\Commerce\Order\FulfilmentService;
 use Contenir\Commerce\Order\OrderManager;
 use Contenir\Commerce\Order\PurchaseItem;
 
@@ -95,8 +99,14 @@ $shipped = $orders->createPendingOrder(
 );
 $shipped->getShippingCharge(); // Money
 
-// In the CMS: cancelling a pending order also expires its Stripe session.
+// In the CMS: cancelling a pending order also expires its Stripe session; cancelling a paid one refunds it.
 $orders->cancelOrder($order);
+
+// Shipping steps, on FulfilmentService:
+$fulfilment = $container->get(FulfilmentService::class);
+$fulfilment->markProcessing($order);                                    // optional
+$fulfilment->markDispatched($order, 'Australia Post', 'AP123456789AU'); // carrier and tracking number optional
+$fulfilment->markDelivered($order);                                     // optional
 ```
 
 A class that needs only one part of the lifecycle can inject `CheckoutService`, `CompletionService` or
@@ -137,8 +147,11 @@ for columns of your own, [docs/entities.md](docs/entities.md).
 | Class | Purpose |
 | --- | --- |
 | `Order\OrderManager` | Create, check out, complete, expire, pick up, collect, refund and cancel orders (a façade) |
-| `Order\CheckoutService`, `Order\CompletionService`, `Order\FulfilmentService` | The same steps, split by who takes them |
+| `Order\CheckoutService`, `Order\CompletionService`, `Order\FulfilmentService` | The same steps, split by who takes them; the shipping steps (processing, dispatch, delivery) are on `FulfilmentService` |
 | `Order\OrderStatus` | The lifecycle and its allowed transitions |
+| `Order\Event\OrderStatusChanged` | The PSR-14 event dispatched after every status change |
+| `Order\Event\RefundRecorded` | The PSR-14 event dispatched after every refund, with its amount and whether the order is now refunded in full |
+| `Event\NullEventDispatcher` | The dispatcher used when the container has no `EventDispatcherInterface` |
 | `Order\CompletionOutcome`, `Order\CompletionResult` | What completing a checkout session did |
 | `Order\PurchaseItem`, `Order\CustomerDetails`, `Order\DeliveryAddress` | Inputs to `createPendingOrder()` |
 | `Shipping\ShippingRateInterface`, `Shipping\ShippingOption` | What a cart costs to ship to an address |

@@ -18,6 +18,34 @@ use stdClass;
 final class ServiceLocatorTest extends TestCase
 {
     #[Test]
+    public function anOptionalServiceOfAnotherTypeIsRejected(): void
+    {
+        $this->expectException(ConfigurationException::class);
+        $this->expectExceptionMessage(
+            'Service "Psr\Clock\ClockInterface" must be a Psr\Clock\ClockInterface, got stdClass',
+        );
+
+        ServiceLocator::optional(new ArrayContainer([ClockInterface::class => new stdClass()]), ClockInterface::class);
+    }
+
+    #[Test]
+    public function anOptionalServiceTheContainerHasIsReturned(): void
+    {
+        $clock = new SystemClock();
+
+        static::assertSame(
+            $clock,
+            ServiceLocator::optional(new ArrayContainer([ClockInterface::class => $clock]), ClockInterface::class),
+        );
+    }
+
+    #[Test]
+    public function anOptionalServiceTheContainerLacksIsNull(): void
+    {
+        static::assertNull(ServiceLocator::optional(new ArrayContainer(), ClockInterface::class));
+    }
+
+    #[Test]
     public function rejectsAServiceOfAnotherType(): void
     {
         $this->expectException(ConfigurationException::class);

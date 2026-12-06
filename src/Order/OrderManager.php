@@ -23,7 +23,8 @@ use Throwable;
  * (create, checkout, webhook completion) and the CMS (pickup, refund,
  * cancel). It delegates each step to CheckoutService, CompletionService or
  * FulfilmentService; inject one of those directly when a class needs only
- * its part of the lifecycle.
+ * its part of the lifecycle. The shipping steps (processing, dispatch,
+ * delivery) are on FulfilmentService only.
  *
  * Every status change goes through OrderStatus::transitionTo(), so a move
  * the lifecycle does not allow throws InvalidTransitionException.
@@ -57,7 +58,8 @@ final readonly class OrderManager
      * @see FulfilmentService::cancelOrder()
      *
      * @throws InvalidTransitionException When the order can no longer be cancelled.
-     * @throws PaymentFailedException When the checkout session could not be expired.
+     * @throws PaymentFailedException When the checkout session could not be expired, or the paid order could not be refunded.
+     * @throws InvalidArgumentException When the stored amounts are invalid.
      * @throws DbModelException
      */
     public function cancelOrder(AbstractOrderEntity $order): void
@@ -102,8 +104,9 @@ final readonly class OrderManager
     /**
      * @see CompletionService::expireCheckout()
      *
-     * @throws InvalidTransitionException Never in practice: a pending order may always be cancelled.
+     * @throws OrderNotFoundException When the order has not been saved.
      * @throws DbModelException
+     * @throws Throwable Database errors, after rolling back.
      */
     public function expireCheckout(string $sessionId): ?AbstractOrderEntity
     {

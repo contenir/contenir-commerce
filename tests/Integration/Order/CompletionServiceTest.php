@@ -6,16 +6,24 @@ namespace Contenir\Commerce\Tests\Integration\Order;
 
 use Contenir\Commerce\Exception\OrderNotFoundException;
 use Contenir\Commerce\Exception\PaymentFailedException;
+use Contenir\Commerce\Model\Repository\ItemRepository;
+use Contenir\Commerce\Money\Money;
 use Contenir\Commerce\Order\CompletionOutcome;
-use Contenir\Commerce\Order\OrderStatus;
+use Contenir\Commerce\Order\CompletionService;
+use Contenir\Commerce\Order\Event\RefundRecorded;
+use Contenir\Commerce\Order\ItemInventory;
+use Contenir\Commerce\Order\Refunder;
+use Contenir\Commerce\Tests\TestAsset\Event\ThrowingEventDispatcher;
 use Contenir\Commerce\Tests\TestAsset\Payment\FakePaymentGateway;
 use Contenir\Commerce\Tests\Trait\OrderServicesTrait;
 use Override;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
+use RuntimeException;
 
 use function array_map;
+use function array_slice;
 use function count;
 
 /**
@@ -132,6 +140,51 @@ final class CompletionServiceTest extends TestCase
     }
 
     #[Test]
+    public function aFailingListenerCannotUndoTheRefundOfAnOrderCancelledWhileItsPaymentLostTheRace(): void
+    {
+        $order      = $this->checkedOutOrder();
+        $completion = new CompletionService(
+            $this->store(),
+            new ItemInventory(new ItemRepository($this->em), $this->variants),
+            new Refunder($this->gateway),
+            $this->gateway,
+            new ThrowingEventDispatcher(),
+        );
+        $this->gateway->completeSession('cs_fake_1', 'pi_late');
+        $this->gateway->beforeNextRetrieval(function () use ($order): void {
+            $this->fulfilment->cancelOrder($order);
+            $this->updateBehindTheManager('UPDATE item_variant SET stock = 0 WHERE item_variant_id = 1');
+        });
+
+        try {
+            $completion->completeFromCheckoutSession('cs_fake_1');
+            static::fail('Expected RuntimeException');
+        } catch (RuntimeException $e) {
+            static::assertSame(
+                ['listener failed', ['status' => 'cancelled', 'refunded_amount' => 283_000]],
+                [$e->getMessage(), $this->orderRow(['status', 'refunded_amount'])],
+            );
+        }
+    }
+
+    #[Test]
+    public function aLatePaymentOnAPartlyRefundedCancelledOrderRecordsOnlyWhatWasLeft(): void
+    {
+        $order = $this->paidOrder();
+        $this->fulfilment->markAwaitingPickup($order);
+        $this->fulfilment->refundOrder($order, Money::fromCents(50_000));
+        $this->fulfilment->cancelOrder($order);
+        $this->clock->moveTo('2026-08-24 10:00:00');
+
+        $this->completion->completeFromCheckoutSession('cs_fake_1');
+
+        static::assertSame(
+            ['refund 233000 full @ 2026-08-24 10:00:00'],
+            array_slice($this->events->moves(), offset: 4),
+        );
+    }
+
+    #[Test]
     public function anItemSoldBehindTheManagersBackIsStillCaughtAtCompletion(): void
     {
         $this->checkedOutOrder();
@@ -143,6 +196,27 @@ final class CompletionServiceTest extends TestCase
         static::assertSame(
             [CompletionOutcome::RefundedRace, ['Swan Bay Nocturne'], 1],
             [$result->outcome, $result->unavailableTitles, $this->variantStock(1)],
+        );
+    }
+
+    #[Test]
+    public function anOrderCancelledWhileItsPaymentLostTheRaceRecordsOneRefund(): void
+    {
+        $order = $this->checkedOutOrder();
+        $this->gateway->completeSession('cs_fake_1', 'pi_late');
+        $this->gateway->beforeNextRetrieval(function () use ($order): void {
+            $this->fulfilment->cancelOrder($order);
+            $this->updateBehindTheManager('UPDATE item_variant SET stock = 0 WHERE item_variant_id = 1');
+        });
+
+        $result = $this->completion->completeFromCheckoutSession('cs_fake_1');
+
+        static::assertSame(
+            [
+                CompletionOutcome::RefundedCancelled,
+                ['pending -> cancelled @ 2026-08-20 10:00:00', 'refund 283000 full @ 2026-08-20 10:00:00'],
+            ],
+            [$result->outcome, $this->events->moves()],
         );
     }
 
@@ -162,6 +236,16 @@ final class CompletionServiceTest extends TestCase
     }
 
     #[Test]
+    public function anUnpaidSessionTellsTheListenersNothing(): void
+    {
+        $this->checkedOutOrder();
+
+        $this->completion->completeFromCheckoutSession('cs_fake_1');
+
+        static::assertSame([], $this->events->events);
+    }
+
+    #[Test]
     public function aPaidSessionWithoutAPaymentIntentCannotBeRefundedForARace(): void
     {
         $this->paidOrder();
@@ -171,6 +255,35 @@ final class CompletionServiceTest extends TestCase
         $this->expectExceptionMessage('Order "ORD-2026-0002" has no Stripe payment to refund');
 
         $this->completion->completeFromCheckoutSession('cs_fake_2');
+    }
+
+    #[Test]
+    public function aPaymentThatLostTheRaceIsReportedAsOneMoveFromPendingToRefundedAndItsRefund(): void
+    {
+        $this->paidOrder();
+        $this->secondBuyerPays();
+        $this->clock->moveTo('2026-08-20 11:00:00');
+
+        $this->completion->completeFromCheckoutSession('cs_fake_2');
+
+        static::assertSame(
+            [
+                'pending -> paid @ 2026-08-20 10:00:00',
+                'pending -> refunded @ 2026-08-20 11:00:00',
+                'refund 185000 full @ 2026-08-20 11:00:00',
+            ],
+            $this->events->moves(),
+        );
+    }
+
+    #[Test]
+    public function aRetriedCompletionTellsTheListenersNothingMore(): void
+    {
+        $this->paidOrder();
+
+        $this->completion->completeFromCheckoutSession('cs_fake_1');
+
+        static::assertSame(['pending -> paid @ 2026-08-20 10:00:00'], $this->events->moves());
     }
 
     #[Test]
@@ -198,8 +311,13 @@ final class CompletionServiceTest extends TestCase
         $again = $this->completion->completeFromCheckoutSession('cs_fake_1');
 
         static::assertSame(
-            [CompletionOutcome::RefundedCancelled, 1, 1],
-            [$again->outcome, $this->gateway->retrievals, count($this->gateway->refunds)],
+            [
+                CompletionOutcome::RefundedCancelled,
+                1,
+                1,
+                ['pending -> cancelled @ 2026-08-20 10:00:00', 'refund 283000 full @ 2026-08-20 10:00:00'],
+            ],
+            [$again->outcome, $this->gateway->retrievals, count($this->gateway->refunds), $this->events->moves()],
         );
     }
 
@@ -255,6 +373,24 @@ final class CompletionServiceTest extends TestCase
     }
 
     #[Test]
+    public function completingTellsTheListenersTheSavedOrderIsPaid(): void
+    {
+        $this->checkedOutOrder();
+        $this->gateway->completeSession('cs_fake_1', 'pi_fake_1');
+        $this->clock->moveTo('2026-08-20 10:20:00');
+
+        $result = $this->completion->completeFromCheckoutSession('cs_fake_1');
+
+        static::assertSame(
+            [['pending -> paid @ 2026-08-20 10:20:00'], [$result->order]],
+            [
+                $this->events->moves(),
+                array_map(static fn(object $event): mixed => $event->order ?? null, $this->events->events),
+            ],
+        );
+    }
+
+    #[Test]
     public function completingUpdatesVariantsTheEntityManagerAlreadyHolds(): void
     {
         $held = $this->variants->find(1);
@@ -281,25 +417,59 @@ final class CompletionServiceTest extends TestCase
     }
 
     #[Test]
-    public function expiringACheckoutCancelsOnlyAPendingOrder(): void
+    public function expiringACheckoutDeletesThePendingOrderAndItsLines(): void
     {
-        $this->checkedOutOrder();
-        $this->clock->moveTo('2026-08-20 10:30:00');
+        $order = $this->checkedOutOrder();
 
-        $cancelled = $this->completion->expireCheckout('cs_fake_1');
+        $expired = $this->completion->expireCheckout('cs_fake_1');
 
         static::assertSame(
+            [$order, 0, 0, null, []],
             [
-                OrderStatus::Cancelled,
-                ['status' => 'cancelled', 'cancelled_at' => '2026-08-20 10:30:00', 'updated' => '2026-08-20 10:30:00'],
-                null,
-                null,
-            ],
-            [
-                $cancelled?->status,
-                $this->orderRow(['status', 'cancelled_at', 'updated']),
+                $expired,
+                $this->rowCount('commerce_order'),
+                $this->rowCount('commerce_order_item'),
                 $this->completion->expireCheckout('cs_fake_1'),
-                $this->completion->expireCheckout('cs_never_existed'),
+                $this->events->events,
+            ],
+        );
+    }
+
+    #[Test]
+    public function expiringACheckoutLeavesOtherOrdersAndTheirLinesAlone(): void
+    {
+        $this->paidOrder();
+        $this->secondBuyerPays();
+
+        $this->completion->expireCheckout('cs_fake_2');
+
+        static::assertSame(
+            [1, 2, 'paid'],
+            [
+                $this->rowCount('commerce_order'),
+                $this->rowCount('commerce_order_item'),
+                $this->orderRow(['status'])['status'],
+            ],
+        );
+    }
+
+    #[Test]
+    public function expiringACheckoutWithNoOrderDoesNothing(): void
+    {
+        static::assertNull($this->completion->expireCheckout('cs_never_existed'));
+    }
+
+    #[Test]
+    public function expiringTheCheckoutOfAPaidOrderKeepsIt(): void
+    {
+        $this->paidOrder();
+
+        static::assertSame(
+            [null, 'paid', 2],
+            [
+                $this->completion->expireCheckout('cs_fake_1'),
+                $this->orderRow(['status'])['status'],
+                $this->rowCount('commerce_order_item'),
             ],
         );
     }
@@ -352,6 +522,21 @@ final class CompletionServiceTest extends TestCase
                     2,
                 ),
             ],
+        );
+    }
+
+    #[Test]
+    public function theRefundOfALostRaceCarriesTheSavedOrder(): void
+    {
+        $this->paidOrder();
+        $this->secondBuyerPays();
+
+        $result = $this->completion->completeFromCheckoutSession('cs_fake_2');
+
+        $event = $this->events->events[2] ?? null;
+        static::assertSame(
+            [$result->order, 185_000],
+            $event instanceof RefundRecorded ? [$event->order, $event->amount->amount] : [],
         );
     }
 

@@ -42,4 +42,21 @@ final class ServiceLocator
                 $service,
             );
     }
+
+    /**
+     * The service when the container has it, null otherwise.
+     *
+     * @template T of object
+     *
+     * @param class-string<T> $type
+     *
+     * @return T|null
+     *
+     * @throws ConfigurationException When the service is not a $type.
+     * @throws ContainerExceptionInterface
+     */
+    public static function optional(ContainerInterface $container, string $type): ?object
+    {
+        return $container->has($type) ? self::get($container, $type) : null;
+    }
 }

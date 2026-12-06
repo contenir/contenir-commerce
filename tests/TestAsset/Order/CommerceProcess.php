@@ -19,6 +19,7 @@ use Contenir\Commerce\Order\PurchaseItemCheck;
 use Contenir\Commerce\Order\Refunder;
 use Contenir\Commerce\Payment\PaymentGatewayInterface;
 use Contenir\Commerce\Shipping\RateTableShipping;
+use Contenir\Commerce\Tests\TestAsset\Event\RecordingEventDispatcher;
 use Contenir\Db\Model\EntityManager;
 use Contenir\Db\Model\Type\TypeRegistry;
 use PDO;
@@ -30,7 +31,8 @@ use Psr\Clock\ClockInterface;
 
 /**
  * One request's order services on its own database connection and its own
- * EntityManager, as a separate PHP process handling a webhook would have.
+ * EntityManager, as a separate PHP process handling a webhook would have,
+ * with a dispatcher of its own that records the events it dispatches.
  */
 final readonly class CommerceProcess
 {
@@ -39,6 +41,8 @@ final readonly class CommerceProcess
     public CheckoutService $checkout;
 
     public CompletionService $completion;
+
+    public RecordingEventDispatcher $events;
 
     public function __construct(string $dsn, PaymentGatewayInterface $gateway, ClockInterface $clock)
     {
@@ -63,6 +67,13 @@ final readonly class CommerceProcess
                 new ShippingRateRepository($em),
             ),
         );
-        $this->completion = new CompletionService($store, $inventory, new Refunder($gateway), $gateway);
+        $this->events     = new RecordingEventDispatcher();
+        $this->completion = new CompletionService(
+            $store,
+            $inventory,
+            new Refunder($gateway),
+            $gateway,
+            $this->events,
+        );
     }
 }

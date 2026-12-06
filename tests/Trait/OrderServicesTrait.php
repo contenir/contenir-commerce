@@ -25,16 +25,16 @@ use Contenir\Commerce\Order\Refunder;
 use Contenir\Commerce\Shipping\RateTableShipping;
 use Contenir\Commerce\Shipping\ShippingRateInterface;
 use Contenir\Commerce\Tests\TestAsset\Clock\MovableClock;
+use Contenir\Commerce\Tests\TestAsset\Event\RecordingEventDispatcher;
 use Contenir\Commerce\Tests\TestAsset\Factory\CommerceFactory;
 use Contenir\Commerce\Tests\TestAsset\Payment\FakePaymentGateway;
 use Contenir\Db\Model\Type\TypeRegistry;
 
 /**
  * The three order services over a fresh in-memory database, a scriptable
- * gateway and a movable clock. Items 1 and 2 are listed, each with one
- * variant (1 and 2) of a single unit, priced 1,850.00 and 980.00, with no
- * shipping class. Checkout prices shipping from the rate table, which is
- * empty until a test seeds it. Call setUpOrderServices() from setUp().
+ * gateway, a movable clock and a dispatcher that records their events. Items 1 and 2 are listed, each with one
+ * variant (1 and 2) of a single unit, priced 1,850.00 and 980.00, with no shipping class. Checkout prices shipping
+ * from the rate table, which is empty until a test seeds it. Call setUpOrderServices() from setUp().
  */
 trait OrderServicesTrait
 {
@@ -51,6 +51,8 @@ trait OrderServicesTrait
     private FulfilmentService $fulfilment;
 
     private FakePaymentGateway $gateway;
+
+    private RecordingEventDispatcher $events;
 
     private function buyer(string $name): CustomerDetails
     {
@@ -87,12 +89,13 @@ trait OrderServicesTrait
             new ItemInventory(new ItemRepository($this->em), $this->variants),
             new Refunder($gateway),
             $gateway,
+            $this->events,
         );
     }
 
     private function fulfilmentWith(FakePaymentGateway $gateway): FulfilmentService
     {
-        return new FulfilmentService($this->store(), new Refunder($gateway), $gateway);
+        return new FulfilmentService($this->store(), new Refunder($gateway), $gateway, $this->events);
     }
 
     /**
@@ -180,6 +183,7 @@ trait OrderServicesTrait
         $this->setUpDatabase();
         $this->clock      = new MovableClock('2026-08-20 10:00:00');
         $this->gateway    = new FakePaymentGateway();
+        $this->events     = new RecordingEventDispatcher();
         $this->variants   = new ItemVariantRepository($this->em, $this->adapter, TypeRegistry::withDefaults());
         $this->checkout   = $this->checkoutWith(new ItemRepository($this->em));
         $this->completion = $this->completionWith($this->gateway);

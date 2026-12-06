@@ -110,8 +110,26 @@ abstract class AbstractOrderEntity
     #[Column('staff_notes')]
     public ?string $staffNotes = null;
 
+    /**
+     * The carrier the order was dispatched with, when staff gave one.
+     */
+    #[Column]
+    public ?string $carrier = null;
+
+    /**
+     * The carrier's tracking number, when staff gave one.
+     */
+    #[Column('tracking_number')]
+    public ?string $trackingNumber = null;
+
     #[Column('paid_at')]
     public ?DateTimeImmutable $paidAt = null;
+
+    #[Column('dispatched_at')]
+    public ?DateTimeImmutable $dispatchedAt = null;
+
+    #[Column('delivered_at')]
+    public ?DateTimeImmutable $deliveredAt = null;
 
     #[Column('collected_at')]
     public ?DateTimeImmutable $collectedAt = null;

@@ -21,6 +21,7 @@
         "contenir/contenir-db-model": "^2.0@RC",
         "psr/clock": "^1.0",
         "psr/container": "^1.1 || ^2.0",
+        "psr/event-dispatcher": "^1.0",
         "stripe/stripe-php": "^22.0"
     },
     "require-dev": {
