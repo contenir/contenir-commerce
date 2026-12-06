@@ -4,7 +4,7 @@ Three services in `Contenir\Commerce\Order` run the steps of an order:
 
 | Service | Steps | Used by |
 | --- | --- | --- |
-| `CheckoutService` | `createPendingOrder()`, `beginCheckout()`, `purchaseItemsFor()` | The cart |
+| `CheckoutService` | `createPendingOrder()`, `beginCheckout()`, `purchaseItemsFor()` | The cart (through `Cart\CartCheckout`, see [the cart](cart.md)) |
 | `CompletionService` | `completeFromCheckoutSession()`, `expireCheckout()` | The Stripe webhook and the thank-you page |
 | `FulfilmentService` | `markProcessing()`, `markDispatched()`, `markDelivered()`, `markAwaitingPickup()`, `markCollected()`, `refundOrder()`, `cancelOrder()` | Staff, in the CMS |
 
@@ -88,7 +88,8 @@ change. A variant may appear in an order once, with its quantity.
 
 Each line records the item and variant ids and snapshots of the title, label, description, unit price and quantity,
 so the order stays accurate after the item changes or is deleted (the ids become null). The order total is the sum of
-unit price times quantity, plus the shipping charge of a shipped order. The reference prefix and the tax rate recorded on the order (`gstAmount`) come from
+unit price times quantity, plus the shipping charge of a shipped order, worked out by `Order\OrderPricing`, which
+also prices a cart (`Cart\CartPricer`), so an order records the figures its cart showed. The reference prefix and the tax rate recorded on the order (`gstAmount`) come from
 [configuration](configuration.md); the defaults are `ORD` and 10% GST.
 
 ## Shipped orders

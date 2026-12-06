@@ -74,6 +74,23 @@ final readonly class ConfigReader
     }
 
     /**
+     * An integer; a float or a numeric string is not one.
+     *
+     * @throws ConfigurationException When the value is not an integer.
+     *
+     * @mago-expect analysis:mixed-assignment Config values are untyped; the type is checked here.
+     */
+    public function integer(string $key, int $default): int
+    {
+        $value = $this->values[$key] ?? $default;
+        if (is_int($value)) {
+            return $value;
+        }
+
+        throw ConfigurationException::invalidValue($this->key($key), 'an integer', $value);
+    }
+
+    /**
      * An integer or float; a numeric string is not a number.
      *
      * @throws ConfigurationException When the value is not an integer or float.

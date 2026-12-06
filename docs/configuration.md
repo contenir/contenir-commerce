@@ -14,6 +14,8 @@
 | `OrderStore`, `ItemInventory`, `Refunder` (internal) | `Order\Factory\OrderStoreFactory`, `ItemInventoryFactory`, `RefunderFactory` |
 | `PurchaseItemCheck` (internal) | invokable |
 | `CommerceSettings` | `Config\Factory\CommerceSettingsFactory`, from the `contenir_commerce` key |
+| `OrderPricing` | `Order\Factory\OrderPricingFactory`, over `ShippingRateInterface` and `CommerceSettings` |
+| `CartEditor`, `CartPricer`, `CartCheckout` | `Cart\Factory\CartEditorFactory` (with `cart_max_quantity`), `CartPricerFactory`, `CartCheckoutFactory` |
 | `PaymentGatewayInterface` | `Payment\Factory\StripeGatewayFactory`: `StripeGateway`, or `UnconfiguredGateway` without a key |
 | `SystemClock` (alias `Psr\Clock\ClockInterface`) | invokable |
 
@@ -108,6 +110,7 @@ return [
 | `order_entity` | `OrderEntity` | A class extending `AbstractOrderEntity` |
 | `order_item_entity` | `OrderItemEntity` | A class extending `AbstractOrderItemEntity` |
 | `email_log_entity` | `EmailLogEntity` | A class extending `AbstractEmailLogEntity` |
+| `cart_max_quantity` | `99` | An int of at least 1: the most units of one variant a cart line may hold (`CartEditor`) |
 
 A null value takes the default. A value of the wrong type, an empty prefix or label, a currency that is not three
 letters, a rate outside 0 to 100 (or `NAN`, `INF`), or a class that does not exist or does not extend its base throws

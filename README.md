@@ -17,6 +17,9 @@ The commerce domain for [Contenir](https://github.com/contenir) sites, built on
   its own price and stock. Availability is checked when an order is created and when checkout begins, prices are
   checked against the stored variant, and stock is claimed atomically when payment completes, so the last unit sells
   once;
+- a framework-free **cart** (`Cart`, `CartEditor`, `CartPricer`, `CartCheckout`): lines of variants and quantities,
+  checked against the stored variants, priced without writing an order (items, shipping for an address, tax, total)
+  by the same calculation the order created from it is recorded with;
 - **shipping**: a delivery address and a shipping charge on shipped orders, included in the total and the tax, from a
   replaceable `ShippingRateInterface`; the standard rate table prices zones (sets of countries) by shipping class,
   charging the highest first-item price once and every other unit its each-additional price, and reports a cart it
@@ -154,6 +157,11 @@ for columns of your own, [docs/entities.md](docs/entities.md).
 | `Event\NullEventDispatcher` | The dispatcher used when the container has no `EventDispatcherInterface` |
 | `Order\CompletionOutcome`, `Order\CompletionResult` | What completing a checkout session did |
 | `Order\PurchaseItem`, `Order\CustomerDetails`, `Order\DeliveryAddress` | Inputs to `createPendingOrder()` |
+| `Order\OrderPricing`, `Order\OrderTotals` | What a set of items costs (items, shipping, total, tax), for a cart and its order alike |
+| `Cart\Cart`, `Cart\CartLine` | A buyer's cart: variants and quantities |
+| `Cart\CartEditor`, `Cart\CartLineProblem` | Changes to a cart, checked against the stored variants, and why one is refused |
+| `Cart\CartPricer`, `Cart\PricedCart`, `Cart\PricedLine` | A cart priced without writing an order |
+| `Cart\CartCheckout` | The pending order for a cart |
 | `Shipping\ShippingRateInterface`, `Shipping\ShippingOption` | What a cart costs to ship to an address |
 | `Shipping\RateTableShipping`, `Shipping\CombinedParcel`, `Shipping\RatedUnits` | The standard rate table and its charging rule |
 | `Money\Money`, `Money\TaxRate` | Tax-inclusive amounts in integer cents, and tax rates in parts per million |
@@ -166,7 +174,7 @@ for columns of your own, [docs/entities.md](docs/entities.md).
 | `Payment\StripeGateway`, `Payment\UnconfiguredGateway` | The shipped gateways |
 | `Payment\CheckoutRequest`, `Payment\CheckoutLineItem`, `Payment\CheckoutSession`, `Payment\RefundResult` | Gateway values |
 | `Exception\*` | Every exception implements `Exception\ExceptionInterface` |
-| `ConfigProvider`, `Module`, `Order\Factory\*`, `Payment\Factory\*`, `Shipping\Factory\*`, `Config\Factory\*`, `Model\Repository\Factory\*` | Container wiring |
+| `ConfigProvider`, `Module`, `Cart\Factory\*`, `Order\Factory\*`, `Payment\Factory\*`, `Shipping\Factory\*`, `Config\Factory\*`, `Model\Repository\Factory\*` | Container wiring |
 
 Every concrete class is `final`. The extension points are `PaymentGatewayInterface`, `ShippingRateInterface` and the
 `Abstract*Entity` bases. Time is always read through the
@@ -174,6 +182,7 @@ PSR-20 `ClockInterface` (`Clock\SystemClock` by default).
 
 The [docs](docs/) folder covers each area:
 
+- [The cart](docs/cart.md)
 - [Orders and the lifecycle](docs/orders.md)
 - [Money and tax](docs/money.md)
 - [Payments and Stripe](docs/payments.md)

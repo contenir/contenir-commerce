@@ -16,7 +16,6 @@ use Contenir\Commerce\Exception\UnshippableException;
 use Contenir\Commerce\Model\Entity\AbstractItemEntity;
 use Contenir\Commerce\Model\Entity\AbstractItemVariantEntity;
 use Contenir\Commerce\Model\Entity\AbstractOrderEntity;
-use Contenir\Commerce\Money\Money;
 use Contenir\Commerce\Payment\CheckoutLineItem;
 use Contenir\Commerce\Payment\CheckoutRequest;
 use Contenir\Commerce\Payment\CheckoutSession;
@@ -110,9 +109,10 @@ final readonly class CheckoutService
      * unit price, and its title and variant label where the item and
      * variant have them, must match them as stored: the order never trusts
      * the caller's prices. The
-     * reference takes the configured prefix and the recorded tax
-     * (gstAmount) the configured rate. The order and its lines are written
-     * in one transaction.
+     * reference takes the configured prefix. The total, shipping charge and
+     * tax (gstAmount) are worked out by OrderPricing, as CartPricer shows
+     * them for a cart. The order and its lines are written in one
+     * transaction.
      *
      * With a delivery address the order is shipped: the shipping rate
      * prices the items for the address, and its first option's charge is
@@ -142,20 +142,14 @@ final readonly class CheckoutService
         $listed = $this->inventory->available($items);
         $this->itemCheck->assertListed($listed);
 
-        $shipping = null === $deliveryAddress
-            ? Money::zero()
-            : $this->shipping->optionsFor($items, $deliveryAddress)[0]->charge;
-        $total = $shipping;
-        foreach ($items as $item) {
-            $total = $total->add($item->getTotal());
-        }
+        $totals = (new OrderPricing($this->shipping, $this->settings))->totalsFor($items, $deliveryAddress);
 
         return $this->store->transactional(
             /**
              * @throws OrderNotFoundException
              * @throws DbModelException
              */
-            fn(): AbstractOrderEntity => $this->writeOrder($listed, $customer, $deliveryAddress, $shipping, $total),
+            fn(): AbstractOrderEntity => $this->writeOrder($listed, $customer, $deliveryAddress, $totals),
         );
     }
 
@@ -184,8 +178,7 @@ final readonly class CheckoutService
         array $listed,
         CustomerDetails $customer,
         ?DeliveryAddress $deliveryAddress,
-        Money $shipping,
-        Money $total,
+        OrderTotals $totals,
     ): AbstractOrderEntity {
         $now                   = $this->store->now();
         $prefix                = $this->settings->orderReferencePrefix;
@@ -196,9 +189,9 @@ final readonly class CheckoutService
         $order->customerPhone  = $customer->phone;
         $order->customerNotes  = $customer->notes;
         $order->status         = OrderStatus::Pending;
-        $order->shippingCharge = $shipping->amount;
-        $order->total          = $total->amount;
-        $order->gstAmount      = $total->gstComponent($this->settings->taxRate)->amount;
+        $order->shippingCharge = $totals->shipping->amount;
+        $order->total          = $totals->total->amount;
+        $order->gstAmount      = $totals->tax->amount;
         $order->created        = $now;
         $order->updated        = $now;
         if (null !== $deliveryAddress) {

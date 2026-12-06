@@ -4,6 +4,12 @@ declare(strict_types=1);
 
 namespace Contenir\Commerce\Tests\Unit;
 
+use Contenir\Commerce\Cart\CartCheckout;
+use Contenir\Commerce\Cart\CartEditor;
+use Contenir\Commerce\Cart\CartPricer;
+use Contenir\Commerce\Cart\Factory\CartCheckoutFactory;
+use Contenir\Commerce\Cart\Factory\CartEditorFactory;
+use Contenir\Commerce\Cart\Factory\CartPricerFactory;
 use Contenir\Commerce\Clock\SystemClock;
 use Contenir\Commerce\Config\CommerceSettings;
 use Contenir\Commerce\Config\Factory\CommerceSettingsFactory;
@@ -25,11 +31,13 @@ use Contenir\Commerce\Order\Factory\CompletionServiceFactory;
 use Contenir\Commerce\Order\Factory\FulfilmentServiceFactory;
 use Contenir\Commerce\Order\Factory\ItemInventoryFactory;
 use Contenir\Commerce\Order\Factory\OrderManagerFactory;
+use Contenir\Commerce\Order\Factory\OrderPricingFactory;
 use Contenir\Commerce\Order\Factory\OrderStoreFactory;
 use Contenir\Commerce\Order\Factory\RefunderFactory;
 use Contenir\Commerce\Order\FulfilmentService;
 use Contenir\Commerce\Order\ItemInventory;
 use Contenir\Commerce\Order\OrderManager;
+use Contenir\Commerce\Order\OrderPricing;
 use Contenir\Commerce\Order\OrderStore;
 use Contenir\Commerce\Order\PurchaseItemCheck;
 use Contenir\Commerce\Order\Refunder;
@@ -83,6 +91,10 @@ final class ConfigProviderTest extends TestCase
                     PaymentGatewayInterface::class       => StripeGatewayFactory::class,
                     CommerceSettings::class              => CommerceSettingsFactory::class,
                     ShippingRateInterface::class         => RateTableShippingFactory::class,
+                    OrderPricing::class                  => OrderPricingFactory::class,
+                    CartEditor::class                    => CartEditorFactory::class,
+                    CartPricer::class                    => CartPricerFactory::class,
+                    CartCheckout::class                  => CartCheckoutFactory::class,
                 ],
             ],
             (new ConfigProvider())->getDependencies(),
