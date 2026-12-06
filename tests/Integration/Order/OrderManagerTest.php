@@ -8,7 +8,6 @@ use Contenir\Commerce\Model\Entity\AbstractOrderEntity;
 use Contenir\Commerce\Money\Money;
 use Contenir\Commerce\Order\CompletionOutcome;
 use Contenir\Commerce\Order\OrderManager;
-use Contenir\Commerce\Order\OrderStatus;
 use Contenir\Commerce\Tests\TestAsset\Factory\CommerceFactory;
 use Contenir\Commerce\Tests\Trait\OrderServicesTrait;
 use Override;
@@ -31,11 +30,14 @@ final class OrderManagerTest extends TestCase
     private OrderManager $manager;
 
     #[Test]
-    public function anExpiredCheckoutCancelsItsOrder(): void
+    public function anExpiredCheckoutDeletesItsOrder(): void
     {
         $this->managedCheckout();
 
-        static::assertSame(OrderStatus::Cancelled, $this->manager->expireCheckout('cs_fake_1')?->status);
+        static::assertSame(
+            ['ORD-2026-0001', 0],
+            [$this->manager->expireCheckout('cs_fake_1')?->orderRef, $this->rowCount('commerce_order')],
+        );
     }
 
     #[Test]
