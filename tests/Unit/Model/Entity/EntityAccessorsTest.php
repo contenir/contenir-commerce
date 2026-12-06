@@ -10,6 +10,11 @@ use Contenir\Commerce\Model\Entity\ItemEntity;
 use Contenir\Commerce\Model\Entity\ItemVariantEntity;
 use Contenir\Commerce\Model\Entity\OrderEntity;
 use Contenir\Commerce\Model\Entity\OrderItemEntity;
+use Contenir\Commerce\Model\Entity\ShippingClassEntity;
+use Contenir\Commerce\Model\Entity\ShippingRateEntity;
+use Contenir\Commerce\Model\Entity\ShippingZoneCountryEntity;
+use Contenir\Commerce\Model\Entity\ShippingZoneEntity;
+use Contenir\Commerce\Order\DeliveryAddress;
 use Contenir\Commerce\Tests\TestAsset\Factory\CommerceFactory;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
@@ -65,12 +70,18 @@ final class EntityAccessorsTest extends TestCase
     {
         $order                 = new OrderEntity();
         $order->total          = 283_000;
+        $order->shippingCharge = 2_500;
         $order->gstAmount      = 25_727;
         $order->refundedAmount = 50_000;
 
         static::assertSame(
-            [283_000, 25_727, 50_000],
-            [$order->getTotal()->amount, $order->getGstAmount()->amount, $order->getRefundedAmount()->amount],
+            [283_000, 2_500, 25_727, 50_000],
+            [
+                $order->getTotal()->amount,
+                $order->getShippingCharge()->amount,
+                $order->getGstAmount()->amount,
+                $order->getRefundedAmount()->amount,
+            ],
         );
     }
 
@@ -82,6 +93,48 @@ final class EntityAccessorsTest extends TestCase
         $line->quantity  = 3;
 
         static::assertSame([3_500, 10_500], [$line->getUnitPrice()->amount, $line->getTotal()->amount]);
+    }
+
+    #[Test]
+    public function anOrderReturnsTheDeliveryAddressItWasGiven(): void
+    {
+        $order = new OrderEntity();
+        $order->setDeliveryAddress(CommerceFactory::deliveryAddress('NZ'));
+
+        static::assertEquals(CommerceFactory::deliveryAddress('NZ'), $order->getDeliveryAddress());
+    }
+
+    #[Test]
+    public function anOrderStoresTheDeliveryAddressInItsColumns(): void
+    {
+        $order = new OrderEntity();
+        $order->setDeliveryAddress(
+            new DeliveryAddress('Avery Buyer', '1 Queen St', null, 'Auckland', null, '1010', 'nz'),
+        );
+
+        static::assertSame(
+            ['Avery Buyer', '1 Queen St', null, 'Auckland', null, '1010', 'NZ'],
+            [
+                $order->deliveryName,
+                $order->deliveryAddress1,
+                $order->deliveryAddress2,
+                $order->deliverySuburb,
+                $order->deliveryState,
+                $order->deliveryPostcode,
+                $order->deliveryCountry,
+            ],
+        );
+    }
+
+    #[Test]
+    public function anOrderWithoutADeliveryCountryIsNotShipped(): void
+    {
+        $order                   = new OrderEntity();
+        $order->deliveryName     = 'Avery Buyer';
+        $order->deliveryAddress1 = '12 Wharf Road';
+        $order->deliverySuburb   = 'Fitzroy';
+
+        static::assertNull($order->getDeliveryAddress());
     }
 
     #[Test]
@@ -100,6 +153,16 @@ final class EntityAccessorsTest extends TestCase
         $order->orderId = 7;
 
         static::assertSame(7, $order->getId());
+    }
+
+    #[Test]
+    public function aShippingRateExposesItsPricesAsMoney(): void
+    {
+        $rate                 = new ShippingRateEntity();
+        $rate->firstItem      = 2_500;
+        $rate->eachAdditional = 900;
+
+        static::assertSame([2_500, 900], [$rate->getFirstItem()->amount, $rate->getEachAdditional()->amount]);
     }
 
     #[Test]
@@ -143,22 +206,55 @@ final class EntityAccessorsTest extends TestCase
         $line    = new OrderItemEntity();
 
         static::assertSame(
-            ['', 'pending', 0, 0, 0, null, 'listed', null, null, 0, null, 0, 0, 1],
+            ['', 'pending', 0, 0, 0, 0, null, null, null, 'listed', null, null, 0, null, null, 0, 0, 1],
             [
                 $order->orderRef,
                 $order->status->value,
                 $order->total,
+                $order->shippingCharge,
                 $order->gstAmount,
                 $order->refundedAmount,
+                $order->deliveryCountry,
+                $order->getDeliveryAddress(),
                 $item->title,
                 $item->status->value,
                 $variant->label,
                 $variant->sku,
                 $variant->price,
                 $variant->stock,
+                $variant->shippingClassId,
                 $variant->sequence,
                 $line->unitPrice,
                 $line->quantity,
+            ],
+        );
+    }
+
+    #[Test]
+    public function newShippingEntitiesTakeTheColumnDefaults(): void
+    {
+        $zone    = new ShippingZoneEntity();
+        $country = new ShippingZoneCountryEntity();
+        $class   = new ShippingClassEntity();
+        $rate    = new ShippingRateEntity();
+
+        static::assertSame(
+            ['', 0, 0, '', '', null, null, null, null, 0, 0, 0, 0, 0],
+            [
+                $zone->name,
+                $zone->sequence,
+                $country->shippingZoneId,
+                $country->countryCode,
+                $class->name,
+                $class->weight,
+                $class->height,
+                $class->width,
+                $class->depth,
+                $class->sequence,
+                $rate->shippingClassId,
+                $rate->shippingZoneId,
+                $rate->firstItem,
+                $rate->eachAdditional,
             ],
         );
     }

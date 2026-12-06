@@ -6,8 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased] - 2026-10-19
 
-Partial refunds; shipping statuses, dispatch details, status and refund events. See "After 2.0.0-RC3" in
-[UPGRADE-2.0.md](UPGRADE-2.0.md).
+Partial refunds; shipping statuses, dispatch details, status and refund events; and shipping. See "After
+2.0.0-RC3" in [UPGRADE-2.0.md](UPGRADE-2.0.md).
 
 ### Added
 
@@ -45,6 +45,27 @@ Partial refunds; shipping statuses, dispatch details, status and refund events. 
   ALTER TABLE commerce_order ADD refunded_amount int unsigned NOT NULL DEFAULT 0 AFTER gst_amount;
   UPDATE commerce_order SET refunded_amount = total WHERE refunded_at IS NOT NULL;
   ```
+- Shipping ([docs/shipping.md](docs/shipping.md)): `Order\DeliveryAddress` (name, two lines, suburb, state, postcode,
+  two-letter country), and `createPendingOrder(..., ?DeliveryAddress $deliveryAddress = null)` on `CheckoutService`
+  and `OrderManager`. A shipped order records its delivery address and a shipping charge, priced on the server by
+  `Shipping\ShippingRateInterface` (its first option), and includes the charge in its total and its tax.
+  `AbstractOrderEntity` gains `$deliveryName`, `$deliveryAddress1`, `$deliveryAddress2`, `$deliverySuburb`,
+  `$deliveryState`, `$deliveryPostcode`, `$deliveryCountry`, `$shippingCharge`, `getDeliveryAddress()`,
+  `setDeliveryAddress()` and `getShippingCharge()`.
+- `Shipping\ShippingRateInterface` (`optionsFor(list<PurchaseItem>, DeliveryAddress): non-empty-list<ShippingOption>`),
+  `Shipping\ShippingOption`, and `Exception\UnshippableException` for a cart that cannot be shipped to the address:
+  never a silent $0.
+- The rate table, the default `ShippingRateInterface`: `Shipping\RateTableShipping` and its factory, over shipping zones
+  (with their countries), shipping classes and one rate per class and zone with a first-item and an each-additional
+  price. `Shipping\CombinedParcel` and `Shipping\RatedUnits` hold its rule: the highest first-item price in the cart
+  is charged once and every other unit pays its own class's each-additional price. New entities
+  `ShippingZoneEntity`, `ShippingZoneCountryEntity`, `ShippingClassEntity` and `ShippingRateEntity`, and repositories
+  `ShippingZoneRepository`, `ShippingZoneCountryRepository`, `ShippingClassRepository` and `ShippingRateRepository`.
+- `AbstractItemVariantEntity::$shippingClassId` (`item_variant.shipping_class_id`).
+- `CheckoutRequest::$shipping`: `StripeGateway` sends it as the session's fixed-amount shipping option, and
+  `beginCheckout()` sets it for every shipped order. **The tables and columns are new** (MySQL, in
+  [UPGRADE-2.0.md](UPGRADE-2.0.md#shipping)): `shipping_zone`, `shipping_zone_country`, `shipping_class`,
+  `shipping_rate`, `item_variant.shipping_class_id`, `commerce_order.delivery_*` and `commerce_order.shipping_charge`.
 
 ### Fixed
 
@@ -67,6 +88,11 @@ Partial refunds; shipping statuses, dispatch details, status and refund events. 
   in cents>`, so retrying a refund whose order failed to save refunds once.
 - The refunds completion issues for a lost race (`RefundedRace`) and a cancelled order (`RefundedCancelled`) set
   `refundedAmount` to the total.
+- **Breaking:** `ItemVariantEntity` and `OrderEntity` map the new shipping columns, so `item_variant` and
+  `commerce_order` need them before upgrading, and `CheckoutService` needs the shipping tables (it reads them only for
+  an order with a delivery address).
+- **Breaking:** `CheckoutService`'s constructor takes a sixth argument, the `ShippingRateInterface`; the container
+  supplies the rate table.
 
 ## [2.0.0-RC3] - Unreleased
 

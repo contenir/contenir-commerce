@@ -10,6 +10,7 @@ use Contenir\Commerce\Order\CompletionOutcome;
 use Contenir\Commerce\Order\OrderManager;
 use Contenir\Commerce\Tests\TestAsset\Factory\CommerceFactory;
 use Contenir\Commerce\Tests\Trait\OrderServicesTrait;
+use Contenir\Commerce\Tests\Trait\RateTableTrait;
 use Override;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
@@ -26,6 +27,7 @@ use function count;
 final class OrderManagerTest extends TestCase
 {
     use OrderServicesTrait;
+    use RateTableTrait;
 
     private OrderManager $manager;
 
@@ -74,6 +76,25 @@ final class OrderManagerTest extends TestCase
         $this->manager->cancelOrder($order);
 
         static::assertSame('cancelled', $this->orderRow(['status'])['status']);
+    }
+
+    #[Test]
+    public function aShippedOrderIsCreatedThroughTheFacade(): void
+    {
+        $this->seedRateTable();
+        $this->classify(1, 1);
+        $this->classify(2, 1);
+
+        $this->manager->createPendingOrder(
+            $this->items(),
+            CommerceFactory::customer(),
+            CommerceFactory::deliveryAddress(),
+        );
+
+        static::assertSame(
+            ['delivery_country' => 'AU', 'shipping_charge' => 1_500],
+            $this->orderRow(['delivery_country', 'shipping_charge']),
+        );
     }
 
     #[Test]

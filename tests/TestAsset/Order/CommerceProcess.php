@@ -9,6 +9,8 @@ use Contenir\Commerce\Model\Repository\ItemRepository;
 use Contenir\Commerce\Model\Repository\ItemVariantRepository;
 use Contenir\Commerce\Model\Repository\OrderItemRepository;
 use Contenir\Commerce\Model\Repository\OrderRepository;
+use Contenir\Commerce\Model\Repository\ShippingRateRepository;
+use Contenir\Commerce\Model\Repository\ShippingZoneCountryRepository;
 use Contenir\Commerce\Order\CheckoutService;
 use Contenir\Commerce\Order\CompletionService;
 use Contenir\Commerce\Order\ItemInventory;
@@ -16,6 +18,7 @@ use Contenir\Commerce\Order\OrderStore;
 use Contenir\Commerce\Order\PurchaseItemCheck;
 use Contenir\Commerce\Order\Refunder;
 use Contenir\Commerce\Payment\PaymentGatewayInterface;
+use Contenir\Commerce\Shipping\RateTableShipping;
 use Contenir\Commerce\Tests\TestAsset\Event\RecordingEventDispatcher;
 use Contenir\Db\Model\EntityManager;
 use Contenir\Db\Model\Type\TypeRegistry;
@@ -58,6 +61,11 @@ final readonly class CommerceProcess
             new PurchaseItemCheck(),
             $gateway,
             new CommerceSettings(),
+            new RateTableShipping(
+                $this->variants,
+                new ShippingZoneCountryRepository($em),
+                new ShippingRateRepository($em),
+            ),
         );
         $this->events     = new RecordingEventDispatcher();
         $this->completion = new CompletionService(

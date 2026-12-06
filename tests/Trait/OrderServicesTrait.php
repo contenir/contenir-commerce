@@ -10,6 +10,8 @@ use Contenir\Commerce\Model\Repository\ItemRepository;
 use Contenir\Commerce\Model\Repository\ItemVariantRepository;
 use Contenir\Commerce\Model\Repository\OrderItemRepository;
 use Contenir\Commerce\Model\Repository\OrderRepository;
+use Contenir\Commerce\Model\Repository\ShippingRateRepository;
+use Contenir\Commerce\Model\Repository\ShippingZoneCountryRepository;
 use Contenir\Commerce\Money\Money;
 use Contenir\Commerce\Order\CheckoutService;
 use Contenir\Commerce\Order\CompletionService;
@@ -20,6 +22,8 @@ use Contenir\Commerce\Order\OrderStore;
 use Contenir\Commerce\Order\PurchaseItem;
 use Contenir\Commerce\Order\PurchaseItemCheck;
 use Contenir\Commerce\Order\Refunder;
+use Contenir\Commerce\Shipping\RateTableShipping;
+use Contenir\Commerce\Shipping\ShippingRateInterface;
 use Contenir\Commerce\Tests\TestAsset\Clock\MovableClock;
 use Contenir\Commerce\Tests\TestAsset\Event\RecordingEventDispatcher;
 use Contenir\Commerce\Tests\TestAsset\Factory\CommerceFactory;
@@ -29,8 +33,8 @@ use Contenir\Db\Model\Type\TypeRegistry;
 /**
  * The three order services over a fresh in-memory database, a scriptable
  * gateway, a movable clock and a dispatcher that records their events. Items 1 and 2 are listed, each with one
- * variant (1 and 2) of a single unit, priced 1,850.00 and 980.00. Call
- * setUpOrderServices() from setUp().
+ * variant (1 and 2) of a single unit, priced 1,850.00 and 980.00, with no shipping class. Checkout prices shipping
+ * from the rate table, which is empty until a test seeds it. Call setUpOrderServices() from setUp().
  */
 trait OrderServicesTrait
 {
@@ -66,6 +70,7 @@ trait OrderServicesTrait
     private function checkoutWith(
         ItemRepository $items,
         CommerceSettings $settings = new CommerceSettings(),
+        ?ShippingRateInterface $shipping = null,
     ): CheckoutService {
         return new CheckoutService(
             $this->store(),
@@ -73,6 +78,7 @@ trait OrderServicesTrait
             new PurchaseItemCheck(),
             $this->gateway,
             $settings,
+            $shipping ?? $this->rateTable(),
         );
     }
 
@@ -145,6 +151,15 @@ trait OrderServicesTrait
         $this->gateway->completeSession('cs_fake_1', 'pi_fake_1');
 
         return $this->completion->completeFromCheckoutSession('cs_fake_1')->order;
+    }
+
+    private function rateTable(): RateTableShipping
+    {
+        return new RateTableShipping(
+            $this->variants,
+            new ShippingZoneCountryRepository($this->em),
+            new ShippingRateRepository($this->em),
+        );
     }
 
     /**

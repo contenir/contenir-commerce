@@ -40,8 +40,8 @@ only through `transitionTo()`, so no method can skip a step.
 
 | Method | Does | Throws |
 | --- | --- | --- |
-| `createPendingOrder(list<PurchaseItem>, CustomerDetails)` | Checks every item is listed with its quantity in stock and matches its stored variant, then writes the order (reference `<prefix>-<year>-<id, 4 digits>`, total, tax) and one line per item, in one transaction | `InvalidArgumentException` (no items, a variant twice), `ItemUnavailableException`, `PurchaseItemMismatchException` |
-| `beginCheckout(order, successUrl, cancelUrl)` | Re-checks availability, creates the checkout session, stores its id | `InvalidTransitionException` (not pending, or checkout already begun), `ItemUnavailableException`, `PaymentFailedException` |
+| `createPendingOrder(list<PurchaseItem>, CustomerDetails, ?DeliveryAddress)` | Checks every item is listed with its quantity in stock and matches its stored variant, prices shipping when there is a delivery address, then writes the order (reference `<prefix>-<year>-<id, 4 digits>`, delivery address, shipping charge, total, tax) and one line per item, in one transaction | `InvalidArgumentException` (no items, a variant twice), `ItemUnavailableException`, `PurchaseItemMismatchException`, `UnshippableException` |
+| `beginCheckout(order, successUrl, cancelUrl)` | Re-checks availability, creates the checkout session (with the shipping charge of a shipped order as its shipping line), stores its id | `InvalidTransitionException` (not pending, or checkout already begun), `ItemUnavailableException`, `PaymentFailedException` |
 | `completeFromCheckoutSession(sessionId)` | Settles the order from its session (below) | `OrderNotFoundException`, `PaymentFailedException` |
 | `expireCheckout(sessionId)` | Deletes the order and its lines if it is still pending; returns the deleted order, or null. Stripe is not called: the session has already expired | |
 | `markProcessing(order)` | `paid` → `processing` | `InvalidTransitionException` |
@@ -88,8 +88,16 @@ change. A variant may appear in an order once, with its quantity.
 
 Each line records the item and variant ids and snapshots of the title, label, description, unit price and quantity,
 so the order stays accurate after the item changes or is deleted (the ids become null). The order total is the sum of
-unit price times quantity. The reference prefix and the tax rate recorded on the order (`gstAmount`) come from
+unit price times quantity, plus the shipping charge of a shipped order. The reference prefix and the tax rate recorded on the order (`gstAmount`) come from
 [configuration](configuration.md); the defaults are `ORD` and 10% GST.
+
+## Shipped orders
+
+With a `DeliveryAddress`, `createPendingOrder()` asks the configured `ShippingRateInterface` for the shipping options
+for the items and the address, after the items are checked, and records the first option's charge as the order's
+`shippingCharge`. The charge is included in the total and in the tax. A cart that cannot be shipped there throws
+`UnshippableException` (naming the items) and writes nothing. Without an address the order is not shipped: no
+delivery columns and no charge. See [shipping](shipping.md).
 
 ## Completing a checkout
 

@@ -9,6 +9,10 @@ use Contenir\Commerce\Model\Entity\ItemEntity;
 use Contenir\Commerce\Model\Entity\ItemVariantEntity;
 use Contenir\Commerce\Model\Entity\OrderEntity;
 use Contenir\Commerce\Model\Entity\OrderItemEntity;
+use Contenir\Commerce\Model\Entity\ShippingClassEntity;
+use Contenir\Commerce\Model\Entity\ShippingRateEntity;
+use Contenir\Commerce\Model\Entity\ShippingZoneCountryEntity;
+use Contenir\Commerce\Model\Entity\ShippingZoneEntity;
 use Contenir\Db\Model\Metadata\AttributeMetadataFactory;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
@@ -26,12 +30,12 @@ final class EntityMappingTest extends TestCase
     public static function entityProvider(): array
     {
         return [
-            'item'         => [
+            'item'                  => [
                 ItemEntity::class,
                 'item',
                 ['item_id', 'title', 'description', 'status', 'created', 'updated'],
             ],
-            'item variant' => [
+            'item variant'          => [
                 ItemVariantEntity::class,
                 'item_variant',
                 [
@@ -41,12 +45,13 @@ final class EntityMappingTest extends TestCase
                     'sku',
                     'price',
                     'stock',
+                    'shipping_class_id',
                     'sequence',
                     'created',
                     'updated',
                 ],
             ],
-            'order'        => [
+            'order'                 => [
                 OrderEntity::class,
                 'commerce_order',
                 [
@@ -55,8 +60,16 @@ final class EntityMappingTest extends TestCase
                     'customer_name',
                     'customer_email',
                     'customer_phone',
+                    'delivery_name',
+                    'delivery_address_1',
+                    'delivery_address_2',
+                    'delivery_suburb',
+                    'delivery_state',
+                    'delivery_postcode',
+                    'delivery_country',
                     'status',
                     'total',
+                    'shipping_charge',
                     'gst_amount',
                     'refunded_amount',
                     'stripe_checkout_session_id',
@@ -75,7 +88,7 @@ final class EntityMappingTest extends TestCase
                     'updated',
                 ],
             ],
-            'order item'   => [
+            'order item'            => [
                 OrderItemEntity::class,
                 'commerce_order_item',
                 [
@@ -91,7 +104,7 @@ final class EntityMappingTest extends TestCase
                     'created',
                 ],
             ],
-            'email log'    => [
+            'email log'             => [
                 EmailLogEntity::class,
                 'email_log',
                 [
@@ -103,6 +116,44 @@ final class EntityMappingTest extends TestCase
                     'status',
                     'error',
                     'created',
+                ],
+            ],
+            'shipping zone'         => [
+                ShippingZoneEntity::class,
+                'shipping_zone',
+                ['shipping_zone_id', 'name', 'sequence', 'created', 'updated'],
+            ],
+            'shipping zone country' => [
+                ShippingZoneCountryEntity::class,
+                'shipping_zone_country',
+                ['shipping_zone_country_id', 'shipping_zone_id', 'country_code'],
+            ],
+            'shipping class'        => [
+                ShippingClassEntity::class,
+                'shipping_class',
+                [
+                    'shipping_class_id',
+                    'name',
+                    'weight',
+                    'height',
+                    'width',
+                    'depth',
+                    'sequence',
+                    'created',
+                    'updated',
+                ],
+            ],
+            'shipping rate'         => [
+                ShippingRateEntity::class,
+                'shipping_rate',
+                [
+                    'shipping_rate_id',
+                    'shipping_class_id',
+                    'shipping_zone_id',
+                    'first_item',
+                    'each_additional',
+                    'created',
+                    'updated',
                 ],
             ],
         ];

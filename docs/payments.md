@@ -34,6 +34,10 @@ default), with stripe-php 22 (API version `2026-09-30.endive`).
 - The session expires `expiresAfterMinutes` after the injected clock's now. `CheckoutRequest` accepts 30 to 1,440
   minutes, Stripe's range; the default is 30.
 - `customer_email` and `metadata` are sent when given. `CheckoutService` sends `order_ref` and `order_id`.
+- `CheckoutRequest::$shipping` (a `Shipping\ShippingOption`), when given, becomes the session's one shipping option:
+  `shipping_options[0].shipping_rate_data` with `type` `fixed_amount`, the option's label as `display_name`, and
+  `fixed_amount` (`amount` in cents, `currency`). `CheckoutService` sends it for every shipped order, a $0 charge
+  included, so the session's total is the order's.
 - Every stripe-php exception (API, network, authentication, rate limit, invalid argument) is rethrown as
   `PaymentFailedException`, with the Stripe exception as its previous.
 - A refund with an idempotency key sends it as Stripe's `Idempotency-Key` header, so repeating it refunds once.
