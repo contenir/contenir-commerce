@@ -7,6 +7,7 @@ namespace Contenir\Commerce\Tests\Unit\Config\Factory;
 use Contenir\Commerce\Config\Factory\CommerceSettingsFactory;
 use Contenir\Commerce\Exception\ConfigurationException;
 use Contenir\Commerce\Money\TaxRate;
+use Contenir\Commerce\Order\OrderReferenceFormat;
 use Contenir\Commerce\Tests\TestAsset\Container\ArrayContainer;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
@@ -25,6 +26,14 @@ final class CommerceSettingsFactoryTest extends TestCase
             'a prefix that is no string'   => [
                 ['order_reference_prefix' => 7],
                 'Config "contenir_commerce.order_reference_prefix" must be a string, got int',
+            ],
+            'a format that is no string'   => [
+                ['order_reference_format' => 8],
+                'Config "contenir_commerce.order_reference_format" must be a string, got int',
+            ],
+            'an unknown format'            => [
+                ['order_reference_format' => 'numeric'],
+                'Config "contenir_commerce.order_reference_format" must be "prefix-year-id" or "padded-id", got "numeric"',
             ],
             'a currency that is no string' => [
                 ['currency' => ['AUD']],
@@ -83,16 +92,18 @@ final class CommerceSettingsFactoryTest extends TestCase
                 'currency'               => 'gbp',
                 'tax_rate'               => 17.5,
                 'tax_label'              => 'VAT',
+                'order_reference_format' => 'padded-id',
             ]],
         ]));
 
         static::assertSame(
-            ['GG', 'GBP', true, 'VAT'],
+            ['GG', 'GBP', true, 'VAT', OrderReferenceFormat::PaddedId],
             [
                 $settings->orderReferencePrefix,
                 $settings->currency,
                 $settings->taxRate->equals(TaxRate::fromPercent(17.5)),
                 $settings->taxLabel,
+                $settings->orderReferenceFormat,
             ],
         );
     }
@@ -103,12 +114,13 @@ final class CommerceSettingsFactoryTest extends TestCase
         $settings = (new CommerceSettingsFactory())(new ArrayContainer([]));
 
         static::assertSame(
-            ['ORD', 'AUD', 100_000, 'GST'],
+            ['ORD', 'AUD', 100_000, 'GST', OrderReferenceFormat::PrefixYearId],
             [
                 $settings->orderReferencePrefix,
                 $settings->currency,
                 $settings->taxRate->partsPerMillion,
                 $settings->taxLabel,
+                $settings->orderReferenceFormat,
             ],
         );
     }

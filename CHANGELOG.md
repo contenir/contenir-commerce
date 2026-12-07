@@ -121,6 +121,11 @@ rate; vouchers; and the billing address and newsletter opt-in. See "After
   `$billingAddress2`, `$billingSuburb`, `$billingState`, `$billingPostcode`, `$billingCountry`, `$newsletterOptIn`,
   `getBillingAddress()` and `setBillingAddress()`. **The `commerce_order` table needs the new columns** (MySQL, in
   [UPGRADE-2.0.md](UPGRADE-2.0.md#billing-address-and-newsletter-opt-in)).
+- A choice of order reference format: `contenir_commerce.order_reference_format`, read into
+  `CommerceSettings::$orderReferenceFormat` (`Order\OrderReferenceFormat`). `prefix-year-id`, the default, keeps
+  references as they are (`ORD-2026-0042`); `padded-id` gives the order id zero-padded to 8 digits (`00000042`), for a
+  shop that keeps the numeric references of its earlier system. `CommerceSettings::orderReference()` and
+  `pendingOrderReference()` build them. Existing orders keep their references.
 
 ### Fixed
 

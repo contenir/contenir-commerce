@@ -15,6 +15,7 @@ use Contenir\Commerce\Exception\VoucherRejectedException;
 use Contenir\Commerce\Model\Repository\ItemRepository;
 use Contenir\Commerce\Money\Money;
 use Contenir\Commerce\Money\TaxRate;
+use Contenir\Commerce\Order\OrderReferenceFormat;
 use Contenir\Commerce\Order\PurchaseItem;
 use Contenir\Commerce\Payment\CheckoutRequest;
 use Contenir\Commerce\Shipping\ShippingOption;
@@ -434,6 +435,19 @@ final class CheckoutServiceTest extends TestCase
                 $order->shippingCharge,
             ],
         );
+    }
+
+    #[Test]
+    public function aShopCanNumberItsOrdersWithAPaddedId(): void
+    {
+        $checkout = $this->checkoutWith(
+            new ItemRepository($this->em),
+            new CommerceSettings(orderReferenceFormat: OrderReferenceFormat::PaddedId),
+        );
+
+        $checkout->createPendingOrder($this->items(), CommerceFactory::customer());
+
+        static::assertSame(['order_ref' => '00000001'], $this->orderRow(['order_ref']));
     }
 
     #[Test]

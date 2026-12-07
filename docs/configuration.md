@@ -100,6 +100,7 @@ Every key is optional.
 return [
     'contenir_commerce' => [
         'order_reference_prefix' => 'GG',   // GG-2026-0001
+        'order_reference_format' => 'prefix-year-id',
         'currency'               => 'NZD',
         'tax_rate'               => 15,     // percent, included in every price
         'home_country'           => 'NZ',   // where tax_rate applies
@@ -111,7 +112,8 @@ return [
 
 | Key | Default | Valid values |
 | --- | --- | --- |
-| `order_reference_prefix` | `ORD` | A non-empty string. References read `<prefix>-<year>-<order id, at least 4 digits>` |
+| `order_reference_prefix` | `ORD` | A non-empty string, the prefix of `prefix-year-id` references |
+| `order_reference_format` | `prefix-year-id` | `prefix-year-id`: `<prefix>-<year>-<order id, at least 4 digits>` (`GG-2026-0001`). `padded-id`: the order id zero-padded to at least 8 digits (`00000001`), without the prefix |
 | `currency` | `AUD` | Three letters, either case (an ISO 4217 code). Stored upper case; sent to Stripe lower case |
 | `tax_rate` | `10` | An int or float from 0 to 100, the percentage of tax included in prices. A numeric string is refused |
 | `tax_label` | `GST` | A non-empty string, for templates: `CommerceSettings::$taxLabel` |
@@ -123,13 +125,13 @@ return [
 | `email_log_entity` | `EmailLogEntity` | A class extending `AbstractEmailLogEntity` |
 | `cart_max_quantity` | `99` | An int of at least 1: the most units of one variant a cart line may hold (`CartEditor`) |
 
-A null value takes the default. A value of the wrong type, an empty prefix or label, a currency that is not three
+A null value takes the default. A value of the wrong type, an empty prefix or label, an unknown reference format, a currency that is not three
 letters, a rate outside 0 to 100 (or `NAN`, `INF`), a home country that is not two letters, or a class that does not
 exist or does not extend its base throws `Exception\ConfigurationException` naming the key, when the service is first
 built.
 
-`CommerceSettings` holds the validated values: `orderReferencePrefix`, `currency`, `taxRate` (a `Money\TaxRate`) and
-`taxLabel`. Constructing it in code validates the same way. The package is single-currency: `Money` does not carry a
+`CommerceSettings` holds the validated values: `orderReferencePrefix`, `orderReferenceFormat` (an
+`Order\OrderReferenceFormat`), `currency`, `taxRate` (a `Money\TaxRate`) and `taxLabel`. Constructing it in code validates the same way. The package is single-currency: `Money` does not carry a
 currency, and `Money::format()` always prints `$`.
 
 The tax rule (`TaxRuleInterface`, see [money and tax](money.md#the-tax-rate-of-an-order)) sets the rate recorded on

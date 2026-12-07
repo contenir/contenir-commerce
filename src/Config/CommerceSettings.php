@@ -7,15 +7,17 @@ namespace Contenir\Commerce\Config;
 use Contenir\Commerce\Exception\ConfigurationException;
 use Contenir\Commerce\Exception\InvalidArgumentException;
 use Contenir\Commerce\Money\TaxRate;
+use Contenir\Commerce\Order\OrderReferenceFormat;
+use DateTimeInterface;
 
 use function preg_match;
 use function strtoupper;
 
 /**
  * The site's commerce settings, from the "contenir_commerce" config key:
- * the order reference prefix, the currency, and the rate and label of the
- * tax included in every price. The defaults are "ORD", AUD and 10% GST;
- * a site sets its own prefix.
+ * the order reference prefix and format, the currency, and the rate and
+ * label of the tax included in every price. The defaults are "ORD",
+ * "<prefix>-<year>-<id>", AUD and 10% GST; a site sets its own prefix.
  *
  * Each value is checked here, whether it comes from config or from code,
  * and an invalid one throws ConfigurationException naming its config key.
@@ -40,7 +42,7 @@ final readonly class CommerceSettings
     public TaxRate $taxRate;
 
     /**
-     * @param string    $orderReferencePrefix references read "<prefix>-<year>-<id, 4 digits>"
+     * @param string    $orderReferencePrefix the prefix of references in the PrefixYearId format
      * @param string    $currency             a three-letter ISO 4217 code, in either case
      * @param int|float $taxRate              the percentage of tax included in prices, 0 to 100
      * @param string    $taxLabel             the tax's name for display, such as "GST" or "VAT"
@@ -52,6 +54,7 @@ final readonly class CommerceSettings
         string $currency = self::DEFAULT_CURRENCY,
         int|float $taxRate = self::DEFAULT_TAX_RATE,
         public string $taxLabel = self::DEFAULT_TAX_LABEL,
+        public OrderReferenceFormat $orderReferenceFormat = OrderReferenceFormat::PrefixYearId,
     ) {
         if ('' === $orderReferencePrefix) {
             throw ConfigurationException::invalidSetting(
@@ -89,5 +92,21 @@ final readonly class CommerceSettings
         }
 
         $this->currency = strtoupper($currency);
+    }
+
+    /**
+     * The reference of a new order once it has an id, in the configured format.
+     */
+    public function orderReference(int $orderId, DateTimeInterface $created): string
+    {
+        return $this->orderReferenceFormat->reference($this->orderReferencePrefix, $orderId, $created);
+    }
+
+    /**
+     * The placeholder a new order carries until it has an id.
+     */
+    public function pendingOrderReference(): string
+    {
+        return $this->orderReferenceFormat->pending($this->orderReferencePrefix);
     }
 }

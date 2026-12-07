@@ -8,6 +8,8 @@ use Contenir\Commerce\Config\CommerceSettings;
 use Contenir\Commerce\Exception\ConfigurationException;
 use Contenir\Commerce\Exception\InvalidArgumentException;
 use Contenir\Commerce\Money\TaxRate;
+use Contenir\Commerce\Order\OrderReferenceFormat;
+use DateTimeImmutable;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
@@ -108,15 +110,16 @@ final class CommerceSettingsTest extends TestCase
     #[Test]
     public function anotherSiteConfiguresItsOwn(): void
     {
-        $settings = new CommerceSettings('GG', 'nzd', 15, 'GST (NZ)');
+        $settings = new CommerceSettings('GG', 'nzd', 15, 'GST (NZ)', OrderReferenceFormat::PaddedId);
 
         static::assertSame(
-            ['GG', 'NZD', true, 'GST (NZ)'],
+            ['GG', 'NZD', true, 'GST (NZ)', OrderReferenceFormat::PaddedId],
             [
                 $settings->orderReferencePrefix,
                 $settings->currency,
                 $settings->taxRate->equals(TaxRate::fromPercent(15)),
                 $settings->taxLabel,
+                $settings->orderReferenceFormat,
             ],
         );
     }
@@ -136,17 +139,32 @@ final class CommerceSettingsTest extends TestCase
     }
 
     #[Test]
+    public function orderReferencesTakeTheConfiguredPrefixAndFormat(): void
+    {
+        $settings = new CommerceSettings('GG');
+
+        static::assertSame(
+            ['GG-PENDING', 'GG-2027-0042'],
+            [
+                $settings->pendingOrderReference(),
+                $settings->orderReference(42, new DateTimeImmutable('2027-01-02 08:00:00')),
+            ],
+        );
+    }
+
+    #[Test]
     public function theDefaultsAreANeutralPrefixAndAustralianGst(): void
     {
         $settings = new CommerceSettings();
 
         static::assertSame(
-            ['ORD', 'AUD', 100_000, 'GST'],
+            ['ORD', 'AUD', 100_000, 'GST', OrderReferenceFormat::PrefixYearId],
             [
                 $settings->orderReferencePrefix,
                 $settings->currency,
                 $settings->taxRate->partsPerMillion,
                 $settings->taxLabel,
+                $settings->orderReferenceFormat,
             ],
         );
     }
