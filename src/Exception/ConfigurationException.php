@@ -61,6 +61,11 @@ final class ConfigurationException extends SplInvalidArgumentException implement
         return new self(sprintf('Config "%s" must be %s, got %s', $key, $expected, get_debug_type($value)));
     }
 
+    public static function missingAdapter(string $className): self
+    {
+        return new self(sprintf('%s needs the database adapter the EntityManager runs on', $className));
+    }
+
     public static function unknownRepository(string $name): self
     {
         return new self(sprintf('No repository "%s" is built by this factory', $name));

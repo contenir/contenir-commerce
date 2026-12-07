@@ -6,6 +6,7 @@ Three services in `Contenir\Commerce\Order` run the steps of an order:
 | --- | --- | --- |
 | `CheckoutService` | `createPendingOrder()`, `beginCheckout()`, `purchaseItemsFor()` | The cart (through `Cart\CartCheckout`, see [the cart](cart.md)) |
 | `CompletionService` | `completeFromCheckoutSession()`, `expireCheckout()` | The Stripe webhook and the thank-you page |
+| `DirectChargeService` | `chargeOrder()` | The checkout page, when the site takes the card itself ([charging a card directly](#charging-a-card-directly)) |
 | `FulfilmentService` | `markProcessing()`, `markDispatched()`, `markDelivered()`, `markAwaitingPickup()`, `markCollected()`, `refundOrder()`, `cancelOrder()` | Staff, in the CMS |
 
 `OrderManager` offers the RC1 steps in one place and delegates each to its service; it is what RC1 sites call, and
@@ -43,6 +44,7 @@ only through `transitionTo()`, so no method can skip a step.
 | `createPendingOrder(list<PurchaseItem>, CustomerDetails, ?DeliveryAddress)` | Checks every item is listed with its quantity in stock and matches its stored variant, prices shipping when there is a delivery address, then writes the order (reference `<prefix>-<year>-<id, 4 digits>`, delivery address, shipping charge, total, tax) and one line per item, in one transaction | `InvalidArgumentException` (no items, a variant twice), `ItemUnavailableException`, `PurchaseItemMismatchException`, `UnshippableException` |
 | `beginCheckout(order, successUrl, cancelUrl)` | Re-checks availability, creates the checkout session (with the shipping charge of a shipped order as its shipping line), stores its id | `InvalidTransitionException` (not pending, or checkout already begun), `ItemUnavailableException`, `PaymentFailedException` |
 | `completeFromCheckoutSession(sessionId)` | Settles the order from its session (below) | `OrderNotFoundException`, `PaymentFailedException` |
+| `chargeOrder(order, card, attempt, ?metadata)` | Charges the order's total to a card through the direct-charge gateway and marks the order paid (below) | `PaymentDeclinedException`, `PaymentFailedException`, `ItemUnavailableException`, `InvalidTransitionException` (cancelled, or hosted checkout begun) |
 | `expireCheckout(sessionId)` | Deletes the order and its lines if it is still pending; returns the deleted order, or null. Stripe is not called: the session has already expired | |
 | `markProcessing(order)` | `paid` → `processing` | `InvalidTransitionException` |
 | `markDispatched(order, ?carrier, ?trackingNumber)` | `paid` or `processing` → `dispatched`, sets `dispatchedAt`, and `carrier` and `trackingNumber` (trimmed; blank ones are stored as null) | `InvalidTransitionException` |
@@ -141,6 +143,42 @@ order itself, and the outcome is `AlreadyCompleted` with nothing refunded.
 
 After a successful completion, variants the `EntityManager` already holds are re-read, so they show their new stock.
 
+## Charging a card directly
+
+`DirectChargeService::chargeOrder()` pays a pending order with a card the buyer typed on the site's own page, through
+the site's `DirectChargeGatewayInterface` (see [payments](payments.md#charging-a-card-directly)). It is the hosted
+checkout's `beginCheckout()` and `completeFromCheckoutSession()` in one step, in one transaction:
+
+1. The order is claimed for this attempt with one conditional update (`direct_charge_id` set to the attempt's key
+   while the order is `pending` and unclaimed). The database holds the row until the transaction ends, so of two
+   requests paying for one order at once, the second waits and then finds it paid.
+2. The items are checked as `beginCheckout()` checks them, and their units claimed from stock as completion claims
+   them. A sold, unlisted or deleted item throws `ItemUnavailableException` **before the card is charged**.
+3. The card is charged for the order's total, in the configured currency, with the order reference.
+4. The order is marked `paid`, with `directChargeId` set to the provider's charge id and `paidAt`.
+
+| Situation | Result |
+| --- | --- |
+| Charged | `CompletionResult` with `Completed`; `OrderStatusChanged` (`pending` → `paid`) after the commit |
+| Already paid (a resubmitted form, two tabs) | `AlreadyCompleted`; the card is not charged, nothing is dispatched |
+| Declined | `PaymentDeclinedException` (`getDeclineCode()`, a message fit to show the buyer); everything is rolled back and the order stays `pending`, payable with another card |
+| Provider failure or no answer | `PaymentFailedException`; rolled back, the order stays `pending`. The charge may have been made: check the provider before the buyer pays again |
+| An item sold or unlisted meanwhile | `ItemUnavailableException`, listing the titles; nothing is charged |
+| Cancelled order, or one whose hosted checkout has begun | `InvalidTransitionException`; nothing is charged |
+| Pending, but still claimed by an attempt that never finished (only possible on a database without transactions) | `PaymentFailedException`; nothing is charged. Check the provider, then clear `direct_charge_id` or cancel the order |
+| The order cannot be saved after the provider approved the charge | The database error; rolled back, so the buyer is charged but the order stays `pending` without the charge id. Find the charge at the provider by the order reference |
+
+`$attempt` identifies one attempt to pay: generate one per card form shown and send it with the form, so that a
+resubmitted form keeps its key. The idempotency key is `contenir-commerce-charge-<order ref>-<attempt>`. A new
+attempt (another card after a decline) needs a new value.
+
+Nothing of the card is stored: the order records only the provider's charge id, and `Payment\CardDetails` refuses to
+be serialised and dumps and encodes to JSON with its last four digits only (see
+[payments](payments.md#card-details)).
+
+Refunds and cancelling work as for any paid order; an order with a `directChargeId` is refunded through the
+direct-charge gateway, with the same idempotency keys.
+
 ## Cancelling
 
 `cancelOrder()` checks the transition first: `pending`, `paid`, `processing` and `awaiting_pickup` orders can be
@@ -185,6 +223,7 @@ After an order moves to another status and is saved, the service that moved it d
 
 | Step | Event |
 | --- | --- |
+| `chargeOrder()`, `Completed` | `pending` → `paid`, once |
 | `completeFromCheckoutSession()`, `Completed` | `pending` → `paid`, once: retries and revisits report `AlreadyCompleted` and dispatch nothing |
 | `completeFromCheckoutSession()`, `RefundedRace` | `pending` → `refunded`, one event (the order never stays `paid`) |
 | `markProcessing()`, `markDispatched()`, `markDelivered()`, `markAwaitingPickup()`, `markCollected()`, `cancelOrder()` | From the old status to the new one |

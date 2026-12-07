@@ -11,6 +11,7 @@
 | `ShippingRateInterface` | `Shipping\Factory\RateTableShippingFactory`: the rate table, `RateTableShipping` |
 | `OrderManager` | `Order\Factory\OrderManagerFactory`: the façade over the three services below |
 | `CheckoutService`, `CompletionService`, `FulfilmentService` | `Order\Factory\CheckoutServiceFactory`, `CompletionServiceFactory`, `FulfilmentServiceFactory` |
+| `DirectChargeService` | `Order\Factory\DirectChargeServiceFactory`, over the site's `DirectChargeGatewayInterface` |
 | `OrderStore`, `ItemInventory`, `Refunder` (internal) | `Order\Factory\OrderStoreFactory`, `ItemInventoryFactory`, `RefunderFactory` |
 | `PurchaseItemCheck` (internal) | invokable |
 | `CommerceSettings` | `Config\Factory\CommerceSettingsFactory`, from the `contenir_commerce` key |
@@ -20,7 +21,12 @@
 | `PaymentGatewayInterface` | `Payment\Factory\StripeGatewayFactory`: `StripeGateway`, or `UnconfiguredGateway` without a key |
 | `SystemClock` (alias `Psr\Clock\ClockInterface`) | invokable |
 
-`CompletionServiceFactory` and `FulfilmentServiceFactory` also take `Psr\EventDispatcher\EventDispatcherInterface`
+The package registers no `Payment\DirectChargeGatewayInterface`: a site that charges cards directly registers its own
+gateway under that name. `DirectChargeServiceFactory` and `RefunderFactory` take it when the container has it, and
+use `Payment\UnconfiguredDirectChargeGateway` (which throws `PaymentFailedException`) otherwise. See
+[payments](payments.md#charging-a-card-directly).
+
+`CompletionServiceFactory`, `FulfilmentServiceFactory` and `DirectChargeServiceFactory` also take `Psr\EventDispatcher\EventDispatcherInterface`
 when the container has it (see [events](#events)); the package does not register one.
 
 `Contenir\Commerce\Module::getConfig()` returns the same services under `service_manager` for laminas-mvc.
@@ -28,7 +34,8 @@ when the container has it (see [events](#events)); the package does not register
 The `EntityManager` comes from contenir-db-model's `ConfigProvider` or module, configured under
 `contenir_db_model` (the adapter service, the metadata cache). `ItemVariantRepository` also takes that adapter service
 (`contenir_db_model.adapter`, `PhpDb\Adapter\AdapterInterface` by default) and contenir-db-model's `TypeRegistry`
-service, so that its atomic claim runs on the EntityManager's connection, inside its transactions. Entities are not
+service, so that its atomic claim runs on the EntityManager's connection, inside its transactions; `OrderRepository`
+takes the same adapter for the claim that guards a direct charge. Entities are not
 container services.
 
 Override any service in your own `dependencies` (or `service_manager`). To use your application's clock, alias

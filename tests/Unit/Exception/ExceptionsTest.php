@@ -11,8 +11,10 @@ use Contenir\Commerce\Exception\InvalidTransitionException;
 use Contenir\Commerce\Exception\ItemUnavailableException;
 use Contenir\Commerce\Exception\OrderNotFoundException;
 use Contenir\Commerce\Exception\OverflowException;
+use Contenir\Commerce\Exception\PaymentDeclinedException;
 use Contenir\Commerce\Exception\PaymentFailedException;
 use Contenir\Commerce\Exception\PurchaseItemMismatchException;
+use Contenir\Commerce\Exception\SensitiveDataException;
 use Contenir\Commerce\Exception\UnshippableException;
 use Contenir\Commerce\Money\Money;
 use Contenir\Commerce\Order\OrderStatus;
@@ -97,6 +99,26 @@ final class ExceptionsTest extends TestCase
                 PaymentFailedException::notConfigured(),
                 'Stripe is not configured: set stripe.secret_key in local configuration',
             ],
+            'charge unfinished'      => [
+                PaymentFailedException::chargeUnfinished('LR-2026-0001'),
+                'Order "LR-2026-0001" is claimed by a direct charge that never finished; check the provider before charging again',
+            ],
+            'no direct charges'      => [
+                PaymentFailedException::directChargeNotConfigured(),
+                'No direct-charge gateway is configured: register a DirectChargeGatewayInterface service',
+            ],
+            'declined'               => [
+                PaymentDeclinedException::withReason('05', 'Do Not Honour'),
+                'The card was declined: Do Not Honour',
+            ],
+            'missing adapter'        => [
+                ConfigurationException::missingAdapter('Foo'),
+                'Foo needs the database adapter the EntityManager runs on',
+            ],
+            'not serialisable'       => [
+                SensitiveDataException::notSerializable('Foo'),
+                'Foo holds card details and is never serialised',
+            ],
             'mispriced item'         => [
                 PurchaseItemMismatchException::forPrice(
                     new PurchaseItem(7, 'Rip Tide', Money::fromCents(1_000)),
@@ -131,6 +153,12 @@ final class ExceptionsTest extends TestCase
                 'bad',
             ],
         ];
+    }
+
+    #[Test]
+    public function aDeclineCarriesTheProvidersCode(): void
+    {
+        static::assertSame('05', PaymentDeclinedException::withReason('05', 'Do Not Honour')->getDeclineCode());
     }
 
     #[Test]

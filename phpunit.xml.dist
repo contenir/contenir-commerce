@@ -30,6 +30,7 @@
     <php>
         <ini name="date.timezone" value="UTC"/>
         <ini name="xdebug.max_nesting_level" value="3000"/>
+        <ini name="zend.exception_ignore_args" value="0"/>
     </php>
     <source>
         <include>

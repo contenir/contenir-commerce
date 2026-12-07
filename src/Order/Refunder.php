@@ -8,14 +8,17 @@ use Contenir\Commerce\Exception\InvalidArgumentException;
 use Contenir\Commerce\Exception\PaymentFailedException;
 use Contenir\Commerce\Model\Entity\AbstractOrderEntity;
 use Contenir\Commerce\Money\Money;
+use Contenir\Commerce\Payment\DirectChargeGatewayInterface;
 use Contenir\Commerce\Payment\PaymentGatewayInterface;
+use Contenir\Commerce\Payment\UnconfiguredDirectChargeGateway;
 
 use function sprintf;
 
 /**
  * Finds the payment behind an order and refunds it with an idempotency
  * key: in full, for the refunds completion issues on its own, or in part,
- * for staff.
+ * for staff. An order paid by a direct charge is refunded through the
+ * direct-charge gateway, any other through the hosted-checkout gateway.
  *
  * @internal
  */
@@ -23,18 +26,20 @@ final readonly class Refunder
 {
     public function __construct(
         private PaymentGatewayInterface $gateway,
+        private DirectChargeGatewayInterface $directCharges = new UnconfiguredDirectChargeGateway(),
     ) {}
 
     /**
+     * The id of the payment behind the order: its direct charge, or its
+     * payment intent.
+     *
      * @throws PaymentFailedException When the order has no payment.
      */
-    public function paymentIntentOf(AbstractOrderEntity $order): string
+    public function paymentOf(AbstractOrderEntity $order): string
     {
-        $paymentIntentId = $order->stripePaymentIntentId ?? '';
+        $paymentId = $order->directChargeId ?? $order->stripePaymentIntentId ?? '';
 
-        return '' === $paymentIntentId
-            ? throw PaymentFailedException::nothingToRefund($order->orderRef)
-            : $paymentIntentId;
+        return '' === $paymentId ? throw PaymentFailedException::nothingToRefund($order->orderRef) : $paymentId;
     }
 
     /**
@@ -45,12 +50,9 @@ final readonly class Refunder
      */
     public function refundInFull(AbstractOrderEntity $order, string $reason): void
     {
-        $paymentIntentId = $this->paymentIntentOf($order);
+        $paymentId = $this->paymentOf($order);
 
-        $this->gateway->refund(
-            $paymentIntentId,
-            idempotencyKey: sprintf('contenir-commerce-%s-refund-%s', $reason, $paymentIntentId),
-        );
+        $this->refund($order, $paymentId, null, sprintf('contenir-commerce-%s-refund-%s', $reason, $paymentId));
     }
 
     /**
@@ -67,11 +69,11 @@ final readonly class Refunder
      */
     public function refundStaff(AbstractOrderEntity $order, ?Money $amount): Money
     {
-        $paymentIntentId = $this->paymentIntentOf($order);
-        $total           = $order->getTotal();
-        $refunded        = $order->getRefundedAmount();
-        $left            = $total->subtract($refunded);
-        $refund          = $amount ?? $left;
+        $paymentId = $this->paymentOf($order);
+        $total     = $order->getTotal();
+        $refunded  = $order->getRefundedAmount();
+        $left      = $total->subtract($refunded);
+        $refund    = $amount ?? $left;
         if ($refund->amount > $left->amount) {
             throw new InvalidArgumentException(sprintf(
                 'Cannot refund %s on order "%s": only %s of its %s total is left to refund',
@@ -82,14 +84,29 @@ final readonly class Refunder
             ));
         }
 
-        $this->gateway->refund(
-            $paymentIntentId,
+        $this->refund(
+            $order,
+            $paymentId,
             $amount,
-            sprintf('contenir-commerce-staff-refund-%s-%d-%d', $paymentIntentId, $refunded->amount, $refund->amount),
+            sprintf('contenir-commerce-staff-refund-%s-%d-%d', $paymentId, $refunded->amount, $refund->amount),
         );
 
         $order->refundedAmount = $refunded->amount + $refund->amount;
 
         return $refund;
+    }
+
+    /**
+     * @throws PaymentFailedException When the provider refuses the refund.
+     */
+    private function refund(AbstractOrderEntity $order, string $paymentId, ?Money $amount, string $key): void
+    {
+        if (null !== $order->directChargeId) {
+            $this->directCharges->refund($paymentId, $amount, $key);
+
+            return;
+        }
+
+        $this->gateway->refund($paymentId, $amount, $key);
     }
 }

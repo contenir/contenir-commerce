@@ -176,7 +176,7 @@ final readonly class FulfilmentService
      */
     public function refundOrder(AbstractOrderEntity $order, ?Money $amount = null): void
     {
-        $this->refunder->paymentIntentOf($order);
+        $this->refunder->paymentOf($order);
         $from     = $order->status;
         $next     = $from->transitionTo(OrderStatus::Refunded);
         $refunded = $this->refunder->refundStaff($order, $amount);

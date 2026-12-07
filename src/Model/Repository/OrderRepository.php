@@ -4,14 +4,22 @@ declare(strict_types=1);
 
 namespace Contenir\Commerce\Model\Repository;
 
+use Contenir\Commerce\Exception\ConfigurationException;
 use Contenir\Commerce\Model\Entity\AbstractOrderEntity;
 use Contenir\Commerce\Model\Entity\OrderEntity;
 use Contenir\Commerce\Order\OrderStatus;
 use Contenir\Db\Model\EntityManager;
 use Contenir\Db\Model\Exception\ExceptionInterface as DbModelException;
+use Contenir\Db\Model\Exception\PersistenceException;
 use Contenir\Db\Model\Repository;
+use PhpDb\Adapter\AdapterInterface;
+use PhpDb\Sql\Argument;
+use PhpDb\Sql\Sql;
 
 /**
+ * The adapter, needed only by claimForCharge(), must be the one the
+ * EntityManager runs on, so that the claim joins its transaction.
+ *
  * @extends Repository<AbstractOrderEntity>
  *
  * @api
@@ -23,9 +31,45 @@ final class OrderRepository extends Repository
      *
      * @throws DbModelException When the entity mapping is invalid.
      */
-    public function __construct(EntityManager $em, string $entityClass = OrderEntity::class)
-    {
+    public function __construct(
+        EntityManager $em,
+        string $entityClass = OrderEntity::class,
+        private readonly ?AdapterInterface $adapter = null,
+    ) {
         parent::__construct($em, $entityClass);
+    }
+
+    /**
+     * Claims a pending order for one attempt to charge it: sets its direct
+     * charge id to the attempt if, and only if, the order is still pending
+     * and unclaimed, in one conditional UPDATE whose affected-row count says
+     * whether it was. Run inside the EntityManager's transaction, so that
+     * rolling back releases the claim: the database holds the row until the
+     * transaction ends, so of two requests paying for the same order at once
+     * the second waits, then finds it paid (or, if the first rolled back,
+     * claims it in turn). An entity of this order the EntityManager already
+     * holds is not updated.
+     *
+     * @throws ConfigurationException When the repository was built without the adapter.
+     * @throws DbModelException
+     */
+    public function claimForCharge(int $orderId, string $attempt): bool
+    {
+        $adapter = $this->adapter ?? throw ConfigurationException::missingAdapter(self::class);
+        $id      = $this->metadata->getField('orderId');
+        $status  = $this->metadata->getField('status');
+        $charge  = $this->metadata->getField('directChargeId');
+        $sql     = new Sql($adapter);
+        $claim   = $sql->update($this->metadata->getTableIdentifier())->set([$charge->columnName => $attempt]);
+        $claim
+            ->where
+            ->equalTo(Argument::identifier($id->columnName), Argument::value($orderId))
+            ->equalTo(Argument::identifier($status->columnName), Argument::value(OrderStatus::Pending->value))
+            ->isNull(Argument::identifier($charge->columnName));
+
+        $result = $sql->prepareStatementForSqlObject($claim)->execute() ?? throw PersistenceException::noResult();
+
+        return 1 === $result->getAffectedRows();
     }
 
     /**

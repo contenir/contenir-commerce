@@ -75,6 +75,7 @@ final class EntityMappingTest extends TestCase
                     'refunded_amount',
                     'stripe_checkout_session_id',
                     'stripe_payment_intent_id',
+                    'direct_charge_id',
                     'customer_notes',
                     'staff_notes',
                     'carrier',

@@ -72,8 +72,72 @@ included) throws
 `PaymentFailedException` ("Stripe is not configured"), the same exception a Stripe outage produces, so sites need one
 error path.
 
+## Charging a card directly
+
+Some providers take the card on the site's own page and charge it in one request (a bank's card
+API, for example), rather than sending the buyer to a hosted page. That path goes through
+`Contenir\Commerce\Payment\DirectChargeGatewayInterface`, beside `PaymentGatewayInterface`:
+
+```php
+interface DirectChargeGatewayInterface
+{
+    public function charge(#[SensitiveParameter] DirectChargeRequest $request): DirectCharge;
+    public function refund(string $chargeId, ?Money $amount = null, ?string $idempotencyKey = null): RefundResult;
+}
+```
+
+The package ships no implementation: a site registers its own under `DirectChargeGatewayInterface` in its container.
+Without one, `DirectChargeService` and refunds of directly charged orders throw `PaymentFailedException` ("No
+direct-charge gateway is configured"), as `UnconfiguredGateway` does for Stripe. A site can use both paths, and
+changing from one to the other changes only the gateway and the checkout's card step.
+
+- `charge()` receives a `DirectChargeRequest`: the `amount` (the order's total), `currency` (the configured code),
+  `reference` (the order reference), `card`, `idempotencyKey`, `customerEmail` and `metadata` (`order_ref`,
+  `order_id` and whatever the caller adds, a buyer's IP address, say). It returns a `DirectCharge` with the provider's
+  charge id.
+- A **decline** throws `Exception\PaymentDeclinedException::withReason($code, $reason)`: nothing was charged. Any other
+  failure throws `PaymentFailedException`, including a timeout whose outcome is unknown. Pass the idempotency key to
+  the provider when it supports one, so a retried attempt charges once.
+- `refund()` refunds a charge (null: all of it). A provider whose refunds staff make in its own portal may record the
+  refund and return a `RefundResult` without calling the provider; the order's `refundedAmount` and status still
+  follow the refund.
+
+Use it through `Order\DirectChargeService::chargeOrder()` (see [orders](orders.md#charging-a-card-directly)):
+
+```php
+use Contenir\Commerce\Exception\PaymentDeclinedException;
+use Contenir\Commerce\Payment\CardDetails;
+
+try {
+    $result = $directCharges->chargeOrder(
+        $order,
+        new CardDetails($holderName, $number, $expiryMonth, $expiryYear, $cvn),
+        $attempt, // the token sent with this card form
+    );
+    // $result->outcome: Completed, or AlreadyCompleted for a form submitted twice
+} catch (PaymentDeclinedException $e) {
+    // Show $e->getMessage(); the order can be paid with another card.
+}
+```
+
+### Card details
+
+`Payment\CardDetails` carries the cardholder name, number (spaces and hyphens ignored, 12 to 19 digits), expiry
+month and four-digit year, and verification number (3 or 4 digits) from the form to the gateway, and nowhere else:
+
+- an invalid field throws `InvalidArgumentException` naming the field, never its value;
+- `serialize()` throws `Exception\SensitiveDataException`, so it cannot reach a session or a cache;
+- `json_encode()`, `print_r()` and `var_dump()` show only `lastFour`;
+- every parameter that carries it (`CardDetails`, `DirectChargeRequest`, `chargeOrder()`,
+  `DirectChargeGatewayInterface::charge()`) is `#[SensitiveParameter]`, so stack traces show it redacted.
+
+The order stores only the provider's charge id (`directChargeId`). A gateway must keep to the same rule: never log,
+store or put into an exception message the number, expiry, verification number or name. Card data on the site's page
+puts the site in the scope of PCI DSS; serve the page over HTTPS and keep the card out of request logs.
+
 ## Testing
 
 The package's own tests never reach the network. `StripeGateway` is tested against stripe-php's real request and
 response handling, with `Stripe\ApiRequestor::setHttpClient()` pointed at an in-memory client; the order services
-use a scriptable `PaymentGatewayInterface` fake. Sites can do the same.
+use a scriptable `PaymentGatewayInterface` fake, and the direct-charge path a scriptable
+`DirectChargeGatewayInterface` fake. Sites can do the same.

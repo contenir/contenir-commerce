@@ -43,14 +43,31 @@ use Psr\Container\ContainerInterface;
  * four shipping repositories always hydrate the package's shipping
  * entities.
  *
- * ItemVariantRepository also gets the database adapter the EntityManager
- * runs on (the service named by "contenir_db_model.adapter", AdapterInterface
- * by default) and contenir-db-model's TypeRegistry, for its atomic claim.
+ * ItemVariantRepository and OrderRepository also get the database adapter
+ * the EntityManager runs on (the service named by "contenir_db_model.adapter",
+ * AdapterInterface by default), for their atomic claims, and
+ * ItemVariantRepository contenir-db-model's TypeRegistry.
  *
  * @api
  */
 final class RepositoryFactory
 {
+    /**
+     * The adapter the EntityManager runs on.
+     *
+     * @throws ConfigurationException When the service is not an adapter.
+     * @throws ContainerExceptionInterface
+     */
+    private function adapter(ContainerInterface $container): AdapterInterface
+    {
+        $adapter = ConfigReader::fromContainer($container, section: 'contenir_db_model')->string(
+            'adapter',
+            AdapterInterface::class,
+        );
+
+        return ServiceLocator::get($container, AdapterInterface::class, $adapter);
+    }
+
     /**
      * @throws ConfigurationException When a service or the entity class is not usable.
      * @throws ContainerExceptionInterface
@@ -61,14 +78,9 @@ final class RepositoryFactory
         EntityManager $em,
         ConfigReader $config,
     ): ItemVariantRepository {
-        $adapter = ConfigReader::fromContainer($container, section: 'contenir_db_model')->string(
-            'adapter',
-            AdapterInterface::class,
-        );
-
         return new ItemVariantRepository(
             $em,
-            ServiceLocator::get($container, AdapterInterface::class, $adapter),
+            $this->adapter($container),
             ServiceLocator::get($container, TypeRegistry::class),
             $config->className('item_variant_entity', AbstractItemVariantEntity::class, ItemVariantEntity::class),
         );
@@ -95,6 +107,7 @@ final class RepositoryFactory
             OrderRepository::class => new OrderRepository(
                 $em,
                 $config->className('order_entity', AbstractOrderEntity::class, OrderEntity::class),
+                $this->adapter($container),
             ),
             OrderItemRepository::class => new OrderItemRepository(
                 $em,

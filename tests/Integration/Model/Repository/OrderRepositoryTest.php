@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Contenir\Commerce\Tests\Integration\Model\Repository;
 
+use Contenir\Commerce\Exception\ConfigurationException;
 use Contenir\Commerce\Model\Entity\OrderEntity;
 use Contenir\Commerce\Model\Entity\OrderItemEntity;
 use Contenir\Commerce\Model\Repository\OrderRepository;
@@ -24,6 +25,45 @@ final class OrderRepositoryTest extends TestCase
     use SqliteDatabaseTrait;
 
     private OrderRepository $repository;
+
+    #[Test]
+    public function aClaimForChargeNeedsTheAdapter(): void
+    {
+        $this->expectExceptionObject(ConfigurationException::missingAdapter(OrderRepository::class));
+
+        (new OrderRepository($this->em))->claimForCharge(2, 'attempt-1');
+    }
+
+    #[Test]
+    public function anOrderThatIsNotPendingOrDoesNotExistIsNotClaimedForACharge(): void
+    {
+        $claims = new OrderRepository($this->em, adapter: $this->adapter);
+
+        static::assertSame(
+            [false, false, null],
+            [
+                $claims->claimForCharge(1, 'attempt-1'),
+                $claims->claimForCharge(99, 'attempt-1'),
+                $this->column('commerce_order', 'direct_charge_id', 'order_id', 1),
+            ],
+        );
+    }
+
+    #[Test]
+    public function aPendingOrderIsClaimedForAChargeOnce(): void
+    {
+        $claims = new OrderRepository($this->em, adapter: $this->adapter);
+
+        static::assertSame(
+            [true, false, 'attempt-1', 'pending'],
+            [
+                $claims->claimForCharge(2, 'attempt-1'),
+                $claims->claimForCharge(2, 'attempt-2'),
+                $this->column('commerce_order', 'direct_charge_id', 'order_id', 2),
+                $this->column('commerce_order', 'status', 'order_id', 2),
+            ],
+        );
+    }
 
     #[Test]
     public function findsAnOrderByItsCheckoutSession(): void
@@ -92,6 +132,7 @@ final class OrderRepositoryTest extends TestCase
             'refunded_amount'            => 50_000,
             'stripe_checkout_session_id' => 'cs_9',
             'stripe_payment_intent_id'   => 'pi_9',
+            'direct_charge_id'           => 'txn_9',
             'customer_notes'             => 'Saturday',
             'staff_notes'                => 'Wrapped',
             'paid_at'                    => '2026-08-20 10:00:00',
@@ -117,6 +158,7 @@ final class OrderRepositoryTest extends TestCase
                 50_000,
                 'cs_9',
                 'pi_9',
+                'txn_9',
                 'Saturday',
                 'Wrapped',
                 new DateTimeImmutable('2026-08-20 10:00:00'),
@@ -138,6 +180,7 @@ final class OrderRepositoryTest extends TestCase
                 $order?->refundedAmount,
                 $order?->stripeCheckoutSessionId,
                 $order?->stripePaymentIntentId,
+                $order?->directChargeId,
                 $order?->customerNotes,
                 $order?->staffNotes,
                 $order?->paidAt,

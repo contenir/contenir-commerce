@@ -31,6 +31,9 @@ The commerce domain for [Contenir](https://github.com/contenir) sites, built on
 - the transactional **email log**;
 - **Stripe** hosted Checkout, session expiry and refunds behind `PaymentGatewayInterface`, with every Stripe error
   surfaced as `PaymentFailedException`;
+- **direct charges** beside it: a card typed on the site's own page, charged through a site's
+  `DirectChargeGatewayInterface` by `DirectChargeService`, which marks the order paid as completion does, and refunds
+  through the same gateway; the card is never stored;
 - extensible **entities**: abstract bases a site extends with columns of its own, selected by configuration.
 
 It ships a `ConfigProvider` (Mezzio and other PSR-11 containers) and a `Module` (laminas-mvc), and has no MVC or
@@ -176,13 +179,16 @@ for columns of your own, [docs/entities.md](docs/entities.md).
 | `Model\Entity\Shipping*Entity` | The rate table's zones, zone countries, classes and rates |
 | `Model\Repository\*Repository` | Typed finders for each entity; `ItemVariantRepository::claim()` |
 | `Payment\PaymentGatewayInterface` | The payment provider: checkout sessions, their expiry, and refunds |
+| `Order\DirectChargeService` | Pays a pending order by charging a card directly |
+| `Payment\DirectChargeGatewayInterface`, `Payment\UnconfiguredDirectChargeGateway` | A provider that charges a card the site took, and the stand-in without one |
+| `Payment\CardDetails`, `Payment\DirectChargeRequest`, `Payment\DirectCharge` | Direct-charge values; `CardDetails` is never serialised and dumps only its last four digits |
 | `Payment\StripeGateway`, `Payment\UnconfiguredGateway` | The shipped gateways |
 | `Payment\CheckoutRequest`, `Payment\CheckoutLineItem`, `Payment\CheckoutSession`, `Payment\RefundResult` | Gateway values |
 | `Exception\*` | Every exception implements `Exception\ExceptionInterface` |
 | `ConfigProvider`, `Module`, `Cart\Factory\*`, `Order\Factory\*`, `Payment\Factory\*`, `Shipping\Factory\*`, `Tax\Factory\*`, `Config\Factory\*`, `Model\Repository\Factory\*` | Container wiring |
 
-Every concrete class is `final`. The extension points are `PaymentGatewayInterface`, `ShippingRateInterface`,
-`TaxRuleInterface` and the `Abstract*Entity` bases. Time is always read through the
+Every concrete class is `final`. The extension points are `PaymentGatewayInterface`, `DirectChargeGatewayInterface`,
+`ShippingRateInterface`, `TaxRuleInterface` and the `Abstract*Entity` bases. Time is always read through the
 PSR-20 `ClockInterface` (`Clock\SystemClock` by default).
 
 The [docs](docs/) folder covers each area:
