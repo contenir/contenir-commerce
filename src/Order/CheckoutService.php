@@ -117,7 +117,7 @@ final readonly class CheckoutService
      * unit price, and its title and variant label where the item and
      * variant have them, must match them as stored: the order never trusts
      * the caller's prices. The
-     * reference takes the configured prefix. The total, shipping charge,
+     * reference takes the configured format. The total, shipping charge,
      * tax rate and tax (gstAmount) are worked out by OrderPricing, as
      * CartPricer shows them for a cart. The order and its lines are written
      * in one transaction.
@@ -195,6 +195,8 @@ final readonly class CheckoutService
      *
      * @throws OrderNotFoundException
      * @throws DbModelException
+     *
+     * @mago-expect lint:halstead One assignment per column of a new order and its lines.
      */
     private function writeOrder(
         array $listed,
@@ -203,9 +205,8 @@ final readonly class CheckoutService
         OrderTotals $totals,
     ): AbstractOrderEntity {
         $now                   = $this->store->now();
-        $prefix                = $this->settings->orderReferencePrefix;
         $order                 = $this->store->newOrder();
-        $order->orderRef       = sprintf('%s-PENDING', $prefix);
+        $order->orderRef       = $this->settings->pendingOrderReference();
         $order->customerName   = $customer->name;
         $order->customerEmail  = $customer->email;
         $order->customerPhone  = $customer->phone;
@@ -232,7 +233,7 @@ final readonly class CheckoutService
 
         $this->store->save($order);
 
-        $order->orderRef = sprintf('%s-%s-%04d', $prefix, $now->format('Y'), $order->getId());
+        $order->orderRef = $this->settings->orderReference($order->getId(), $now);
         $this->store->save($order);
 
         foreach ($listed as [$item, $variant]) {

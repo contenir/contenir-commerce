@@ -294,6 +294,14 @@ code, but:
   empty string for "same as the delivery address" should be set to `NULL` (`UPDATE commerce_order SET billing_country =
   NULL WHERE billing_country = ''`), since `getBillingAddress()` reads a null billing country as no billing address.
 
+### Order reference format
+
+New, optional: `contenir_commerce.order_reference_format`. The default, `prefix-year-id`, is the format orders have
+always had (`<prefix>-<year>-<order id, at least 4 digits>`), so sites that do not set it change nothing. A site moving
+from a system that numbered its orders with the zero-padded order id (`00000042`) sets `padded-id` to carry on in that
+format; `order_reference_prefix` is then unused. The format applies to new orders only: stored references are never
+rewritten.
+
 ## From 2.0.0-RC2 to 2.0.0-RC3
 
 RC3 makes the package sell anything, not only artworks. An **item** is what is sold; its **variants** are the

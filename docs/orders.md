@@ -41,7 +41,7 @@ only through `transitionTo()`, so no method can skip a step.
 
 | Method | Does | Throws |
 | --- | --- | --- |
-| `createPendingOrder(list<PurchaseItem>, CustomerDetails, ?DeliveryAddress, ?string $voucherCode)` | Checks every item is listed with its quantity in stock and matches its stored variant, checks the voucher code, prices shipping when there is a delivery address, then writes the order (reference `<prefix>-<year>-<id, 4 digits>`, delivery address, discount and voucher, shipping charge, total, tax) and one line per item, in one transaction | `InvalidArgumentException` (no items, a variant twice), `ItemUnavailableException`, `PurchaseItemMismatchException`, `UnshippableException`, `VoucherRejectedException` |
+| `createPendingOrder(list<PurchaseItem>, CustomerDetails, ?DeliveryAddress, ?string $voucherCode)` | Checks every item is listed with its quantity in stock and matches its stored variant, checks the voucher code, prices shipping when there is a delivery address, then writes the order (reference in the configured format, `<prefix>-<year>-<id, 4 digits>` by default, delivery address, discount and voucher, shipping charge, total, tax) and one line per item, in one transaction | `InvalidArgumentException` (no items, a variant twice), `ItemUnavailableException`, `PurchaseItemMismatchException`, `UnshippableException`, `VoucherRejectedException` |
 | `beginCheckout(order, successUrl, cancelUrl)` | Re-checks availability, creates the checkout session (with the shipping charge of a shipped order as its shipping line), stores its id | `InvalidTransitionException` (not pending, or checkout already begun), `ItemUnavailableException`, `PaymentFailedException` |
 | `completeFromCheckoutSession(sessionId)` | Settles the order from its session (below) | `OrderNotFoundException`, `PaymentFailedException` |
 | `chargeOrder(order, card, attempt, ?metadata)` | Charges the order's total to a card through the direct-charge gateway and marks the order paid (below) | `PaymentDeclinedException`, `PaymentFailedException`, `ItemUnavailableException`, `InvalidTransitionException` (cancelled, or hosted checkout begun) |
@@ -95,7 +95,8 @@ shipped order, worked out by `Order\OrderPricing`, which
 also prices a cart (`Cart\CartPricer`), so an order records the figures its cart showed. The tax rate (`taxRate`)
 and the tax it gives (`gstAmount`) come from the tax rule for the delivery address (see
 [money and tax](money.md#the-tax-rate-of-an-order)): by default 10% GST, or none for delivery outside Australia. The
-reference prefix comes from [configuration](configuration.md); the default is `ORD`.
+reference format and prefix come from [configuration](configuration.md); the default is `ORD-<year>-<id>`, and
+`padded-id` gives the order id zero-padded to 8 digits instead.
 
 ## Shipped orders
 
