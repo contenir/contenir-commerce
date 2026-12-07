@@ -25,6 +25,7 @@ use Contenir\Commerce\Model\Repository\ShippingZoneCountryRepository;
 use Contenir\Commerce\Model\Repository\ShippingZoneRepository;
 use Contenir\Commerce\Module;
 use Contenir\Commerce\Money\Money;
+use Contenir\Commerce\Money\TaxRate;
 use Contenir\Commerce\Order\CheckoutService;
 use Contenir\Commerce\Order\CompletionOutcome;
 use Contenir\Commerce\Order\CompletionService;
@@ -44,10 +45,13 @@ use Contenir\Commerce\Payment\StripeGateway;
 use Contenir\Commerce\Payment\UnconfiguredGateway;
 use Contenir\Commerce\Shipping\RateTableShipping;
 use Contenir\Commerce\Shipping\ShippingRateInterface;
+use Contenir\Commerce\Tax\HomeCountryTaxRule;
+use Contenir\Commerce\Tax\TaxRuleInterface;
 use Contenir\Commerce\Tests\TestAsset\Event\RecordingEventDispatcher;
 use Contenir\Commerce\Tests\TestAsset\Factory\CommerceFactory;
 use Contenir\Commerce\Tests\TestAsset\Payment\FakeDirectChargeGateway;
 use Contenir\Commerce\Tests\TestAsset\Payment\FakePaymentGateway;
+use Contenir\Commerce\Tests\TestAsset\Tax\FixedTaxRule;
 use Contenir\Commerce\Tests\Trait\RateTableTrait;
 use Contenir\Commerce\Tests\Trait\SqliteDatabaseTrait;
 use Contenir\Db\Model\ConfigProvider as DbModelConfigProvider;
@@ -98,6 +102,7 @@ final class ContainerWiringTest extends TestCase
             'shipping classes'   => [ShippingClassRepository::class],
             'shipping rates'     => [ShippingRateRepository::class],
             'the rate table'     => [RateTableShipping::class, ShippingRateInterface::class],
+            'the tax rule'       => [HomeCountryTaxRule::class, TaxRuleInterface::class],
             'order pricing'      => [OrderPricing::class],
             'cart editor'        => [CartEditor::class],
             'cart pricer'        => [CartPricer::class],
@@ -120,6 +125,36 @@ final class ContainerWiringTest extends TestCase
         $container = $this->container(['stripe' => ['secret_key' => 'sk_test_fake']]);
 
         static::assertInstanceOf(StripeGateway::class, $container->get(PaymentGatewayInterface::class));
+    }
+
+    #[Test]
+    public function aSitesOwnTaxRuleSetsTheSameFiguresForTheCartAndItsOrder(): void
+    {
+        $this->insertTote();
+        $container = $this->container([]);
+        $container->setService(TaxRuleInterface::class, new FixedTaxRule(TaxRate::fromPercent(20)));
+        $cart = Cart::empty()->add(1, 2);
+
+        $totals = $container->get(CartPricer::class)->price($cart)->totals;
+        $order  = $container->get(CartCheckout::class)->createPendingOrder(
+            $cart,
+            new CustomerDetails('Avery Buyer', 'avery@example.test'),
+        );
+
+        static::assertSame(
+            [
+                [7_000, 1_167, 200_000],
+                [7_000, 1_167, 200_000],
+            ],
+            [
+                [$totals->total->amount, $totals->tax->amount, $totals->taxRate->partsPerMillion],
+                [
+                    $this->column('commerce_order', 'total', 'order_id', $order->getId()),
+                    $this->column('commerce_order', 'gst_amount', 'order_id', $order->getId()),
+                    $this->column('commerce_order', 'tax_rate', 'order_id', $order->getId()),
+                ],
+            ],
+        );
     }
 
     /**
@@ -152,6 +187,22 @@ final class ContainerWiringTest extends TestCase
         static::assertSame(
             [SystemClock::class, UnconfiguredGateway::class],
             [$container->get(ClockInterface::class)::class, $container->get(PaymentGatewayInterface::class)::class],
+        );
+    }
+
+    #[Test]
+    public function theHomeCountryComesFromTheCommerceConfigKey(): void
+    {
+        $rule = $this->container(['contenir_commerce' => ['home_country' => 'NZ', 'tax_rate' => 15]])->get(
+            TaxRuleInterface::class,
+        );
+
+        static::assertSame(
+            [150_000, 0],
+            [
+                $rule->rateFor(CommerceFactory::deliveryAddress('NZ'))->partsPerMillion,
+                $rule->rateFor(CommerceFactory::deliveryAddress('AU'))->partsPerMillion,
+            ],
         );
     }
 

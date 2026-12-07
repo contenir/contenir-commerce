@@ -7,6 +7,7 @@ namespace Contenir\Commerce\Model\Entity;
 use Contenir\Commerce\Exception\InvalidArgumentException;
 use Contenir\Commerce\Exception\OrderNotFoundException;
 use Contenir\Commerce\Money\Money;
+use Contenir\Commerce\Money\TaxRate;
 use Contenir\Commerce\Order\DeliveryAddress;
 use Contenir\Commerce\Order\OrderStatus;
 use Contenir\Db\Model\Collection;
@@ -87,10 +88,17 @@ abstract class AbstractOrderEntity
     public int $shippingCharge = 0;
 
     /**
-     * The tax included in the total, in cents, at the rate configured when the order was created.
+     * The tax included in the total, in cents, at the order's tax rate.
      */
     #[Column('gst_amount')]
     public int $gstAmount = 0;
+
+    /**
+     * The tax rate the tax rule chose when the order was created, in parts per million (10% is 100,000); 0 for an
+     * order without tax, such as an export.
+     */
+    #[Column('tax_rate')]
+    public int $taxRate = 0;
 
     /**
      * The tax-inclusive amount refunded so far, in cents; the total once the order is refunded in full.
@@ -204,6 +212,14 @@ abstract class AbstractOrderEntity
     public function getShippingCharge(): Money
     {
         return Money::fromCents($this->shippingCharge);
+    }
+
+    /**
+     * @throws InvalidArgumentException When the stored rate is outside 0% to 100%.
+     */
+    public function getTaxRate(): TaxRate
+    {
+        return TaxRate::fromPartsPerMillion($this->taxRate);
     }
 
     /**

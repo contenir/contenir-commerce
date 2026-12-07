@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace Contenir\Commerce\Order\Factory;
 
-use Contenir\Commerce\Config\CommerceSettings;
 use Contenir\Commerce\Container\ServiceLocator;
 use Contenir\Commerce\Exception\ConfigurationException;
 use Contenir\Commerce\Order\OrderPricing;
 use Contenir\Commerce\Shipping\ShippingRateInterface;
+use Contenir\Commerce\Tax\TaxRuleInterface;
 use Psr\Container\ContainerExceptionInterface;
 use Psr\Container\ContainerInterface;
 
@@ -27,7 +27,7 @@ final class OrderPricingFactory
     {
         return new OrderPricing(
             ServiceLocator::get($container, ShippingRateInterface::class),
-            ServiceLocator::get($container, CommerceSettings::class),
+            ServiceLocator::get($container, TaxRuleInterface::class),
         );
     }
 }

@@ -13,17 +13,21 @@ use Contenir\Commerce\Model\Repository\OrderRepository;
 use Contenir\Commerce\Model\Repository\ShippingRateRepository;
 use Contenir\Commerce\Model\Repository\ShippingZoneCountryRepository;
 use Contenir\Commerce\Money\Money;
+use Contenir\Commerce\Money\TaxRate;
 use Contenir\Commerce\Order\CheckoutService;
 use Contenir\Commerce\Order\CompletionService;
 use Contenir\Commerce\Order\CustomerDetails;
 use Contenir\Commerce\Order\FulfilmentService;
 use Contenir\Commerce\Order\ItemInventory;
+use Contenir\Commerce\Order\OrderPricing;
 use Contenir\Commerce\Order\OrderStore;
 use Contenir\Commerce\Order\PurchaseItem;
 use Contenir\Commerce\Order\PurchaseItemCheck;
 use Contenir\Commerce\Order\Refunder;
 use Contenir\Commerce\Shipping\RateTableShipping;
 use Contenir\Commerce\Shipping\ShippingRateInterface;
+use Contenir\Commerce\Tax\HomeCountryTaxRule;
+use Contenir\Commerce\Tax\TaxRuleInterface;
 use Contenir\Commerce\Tests\TestAsset\Clock\MovableClock;
 use Contenir\Commerce\Tests\TestAsset\Event\RecordingEventDispatcher;
 use Contenir\Commerce\Tests\TestAsset\Factory\CommerceFactory;
@@ -71,6 +75,7 @@ trait OrderServicesTrait
         ItemRepository $items,
         CommerceSettings $settings = new CommerceSettings(),
         ?ShippingRateInterface $shipping = null,
+        ?TaxRuleInterface $taxRule = null,
     ): CheckoutService {
         return new CheckoutService(
             $this->store(),
@@ -78,7 +83,7 @@ trait OrderServicesTrait
             new PurchaseItemCheck(),
             $this->gateway,
             $settings,
-            $shipping ?? $this->rateTable(),
+            $this->pricing($shipping, $taxRule ?? new HomeCountryTaxRule($settings->taxRate)),
         );
     }
 
@@ -151,6 +156,14 @@ trait OrderServicesTrait
         $this->gateway->completeSession('cs_fake_1', 'pi_fake_1');
 
         return $this->completion->completeFromCheckoutSession('cs_fake_1')->order;
+    }
+
+    /**
+     * Prices from the rate table, with 10% GST in Australia and none elsewhere, unless given others.
+     */
+    private function pricing(?ShippingRateInterface $shipping = null, ?TaxRuleInterface $taxRule = null): OrderPricing
+    {
+        return new OrderPricing($shipping ?? $this->rateTable(), $taxRule ?? new HomeCountryTaxRule(TaxRate::gst()));
     }
 
     private function rateTable(): RateTableShipping

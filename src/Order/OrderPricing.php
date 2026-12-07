@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace Contenir\Commerce\Order;
 
-use Contenir\Commerce\Config\CommerceSettings;
 use Contenir\Commerce\Exception\OverflowException;
 use Contenir\Commerce\Exception\UnshippableException;
 use Contenir\Commerce\Money\Money;
 use Contenir\Commerce\Shipping\ShippingRateInterface;
+use Contenir\Commerce\Tax\TaxRuleInterface;
 use Contenir\Db\Model\Exception\ExceptionInterface as DbModelException;
 
 /**
@@ -18,7 +18,8 @@ use Contenir\Db\Model\Exception\ExceptionInterface as DbModelException;
  *
  * With a delivery address the items are shipped, and the shipping rate's
  * first option is charged; without one the shipping charge is $0. The tax
- * is the configured rate's share of the total.
+ * rule chooses one rate for the delivery address (for no address, when
+ * there is none), and the tax is that rate's share of the total.
  *
  * Discounts are not applied: vouchers are not built yet. When they are, they
  * come off here, so the cart and the order keep agreeing.
@@ -29,7 +30,7 @@ final readonly class OrderPricing
 {
     public function __construct(
         private ShippingRateInterface $shipping,
-        private CommerceSettings $settings,
+        private TaxRuleInterface $taxRule,
     ) {}
 
     /**
@@ -50,8 +51,9 @@ final readonly class OrderPricing
             null === $deliveryAddress || [] === $items
                 ? Money::zero()
                 : $this->shipping->optionsFor($items, $deliveryAddress)[0]->charge;
-        $total = $itemsTotal->add($shipping);
+        $total   = $itemsTotal->add($shipping);
+        $taxRate = $this->taxRule->rateFor($deliveryAddress);
 
-        return new OrderTotals($itemsTotal, $shipping, $total, $total->gstComponent($this->settings->taxRate));
+        return new OrderTotals($itemsTotal, $shipping, $total, $total->gstComponent($taxRate), $taxRate);
     }
 }

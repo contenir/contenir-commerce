@@ -47,6 +47,8 @@ use Contenir\Commerce\Payment\Factory\StripeGatewayFactory;
 use Contenir\Commerce\Payment\PaymentGatewayInterface;
 use Contenir\Commerce\Shipping\Factory\RateTableShippingFactory;
 use Contenir\Commerce\Shipping\ShippingRateInterface;
+use Contenir\Commerce\Tax\Factory\HomeCountryTaxRuleFactory;
+use Contenir\Commerce\Tax\TaxRuleInterface;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
@@ -94,6 +96,7 @@ final class ConfigProviderTest extends TestCase
                     PaymentGatewayInterface::class       => StripeGatewayFactory::class,
                     CommerceSettings::class              => CommerceSettingsFactory::class,
                     ShippingRateInterface::class         => RateTableShippingFactory::class,
+                    TaxRuleInterface::class              => HomeCountryTaxRuleFactory::class,
                     OrderPricing::class                  => OrderPricingFactory::class,
                     CartEditor::class                    => CartEditorFactory::class,
                     CartPricer::class                    => CartPricerFactory::class,

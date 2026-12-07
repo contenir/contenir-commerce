@@ -7,10 +7,8 @@ namespace Contenir\Commerce\Tests\Integration\Cart;
 use Contenir\Commerce\Cart\Cart;
 use Contenir\Commerce\Cart\CartPricer;
 use Contenir\Commerce\Cart\PricedLine;
-use Contenir\Commerce\Config\CommerceSettings;
 use Contenir\Commerce\Exception\UnshippableException;
 use Contenir\Commerce\Model\Repository\ItemRepository;
-use Contenir\Commerce\Order\OrderPricing;
 use Contenir\Commerce\Order\OrderTotals;
 use Contenir\Commerce\Tests\TestAsset\Factory\CommerceFactory;
 use Contenir\Commerce\Tests\Trait\OrderServicesTrait;
@@ -39,6 +37,23 @@ final class CartPricerTest extends TestCase
     private static function amounts(OrderTotals $totals): array
     {
         return [$totals->items->amount, $totals->shipping->amount, $totals->total->amount, $totals->tax->amount];
+    }
+
+    #[Test]
+    public function aCartShippedHomeIncludesTaxAndAnExportNone(): void
+    {
+        $this->seedRateTable();
+        $this->classify(1, 2);
+        $this->classify(3, 1);
+        $cart = Cart::empty()->add(1, 1)->add(3, 2);
+
+        $home   = $this->pricer->price($cart, CommerceFactory::deliveryAddress('AU'))->totals;
+        $export = $this->pricer->price($cart, CommerceFactory::deliveryAddress('NZ'))->totals;
+
+        static::assertSame(
+            [[194_000, 1_500, 195_500, 17_773], 100_000, 0],
+            [self::amounts($home), $home->taxRate->partsPerMillion, $export->taxRate->partsPerMillion],
+        );
     }
 
     #[Test]
@@ -137,7 +152,7 @@ final class CartPricerTest extends TestCase
 
         $priced = $this->pricer->price(Cart::empty()->add(1, 1)->add(3, 2), CommerceFactory::deliveryAddress('NZ'));
 
-        static::assertSame([194_000, 9_000, 203_000, 18_455], self::amounts($priced->totals));
+        static::assertSame([194_000, 9_000, 203_000, 0], self::amounts($priced->totals));
     }
 
     #[Override]
@@ -148,7 +163,7 @@ final class CartPricerTest extends TestCase
         $this->pricer = new CartPricer(
             new ItemRepository($this->em),
             $this->variants,
-            new OrderPricing($this->rateTable(), new CommerceSettings()),
+            $this->pricing(),
         );
     }
 

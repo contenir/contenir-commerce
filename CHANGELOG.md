@@ -6,7 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased] - 2026-10-19
 
-Partial refunds; shipping statuses, dispatch details, status and refund events; shipping; and the cart. See "After
+Partial refunds; shipping statuses, dispatch details, status and refund events; shipping; the cart; and a per-order
+tax rate. See "After
 2.0.0-RC3" in [UPGRADE-2.0.md](UPGRADE-2.0.md).
 
 ### Added
@@ -89,6 +90,15 @@ Partial refunds; shipping statuses, dispatch details, status and refund events; 
   [UPGRADE-2.0.md](UPGRADE-2.0.md#shipping)): `shipping_zone`, `shipping_zone_country`, `shipping_class`,
   `shipping_rate`, `item_variant.shipping_class_id`, `commerce_order.delivery_*` and `commerce_order.shipping_charge`.
 
+- A per-order tax rate from a replaceable rule ([docs/money.md](docs/money.md#the-tax-rate-of-an-order)):
+  `Tax\TaxRuleInterface` (`rateFor(?DeliveryAddress): TaxRate`) chooses one rate for an order's items and shipping,
+  and `Tax\HomeCountryTaxRule`, the standard rule, gives the configured `tax_rate` for delivery in the new
+  `contenir_commerce.home_country` (`AU` by default) and none elsewhere; an order that is not shipped, and a cart
+  without an address, take the configured rate. `OrderTotals::$taxRate` carries the rate, and the order records it:
+  `AbstractOrderEntity::$taxRate` (the `tax_rate` column, in parts per million) and `getTaxRate()`. **The
+  `commerce_order` table needs the new column** (MySQL, in [UPGRADE-2.0.md](UPGRADE-2.0.md#the-tax-rate-of-an-order)).
+- `TaxRate::fromPartsPerMillion()`, `TaxRate::none()` and `TaxRate::isNone()`.
+
 ### Fixed
 
 - `refundOrder()` with less than what is left to refund no longer moves the order to `refunded`. The order keeps its
@@ -113,8 +123,12 @@ Partial refunds; shipping statuses, dispatch details, status and refund events; 
 - **Breaking:** `ItemVariantEntity` and `OrderEntity` map the new shipping columns, so `item_variant` and
   `commerce_order` need them before upgrading, and `CheckoutService` needs the shipping tables (it reads them only for
   an order with a delivery address).
-- **Breaking:** `CheckoutService`'s constructor takes a sixth argument, the `ShippingRateInterface`; the container
-  supplies the rate table.
+- **Breaking:** `CheckoutService`'s constructor takes a sixth argument, the `OrderPricing` it records orders with (and
+  through it the shipping rate and the tax rule); the container supplies it. `OrderPricing`'s constructor takes the
+  `TaxRuleInterface` in place of `CommerceSettings`.
+- **Breaking:** an order delivered outside the home country (Australia unless `home_country` says otherwise) records
+  no tax (`taxRate` and `gstAmount` 0) at the same price. Before, every order recorded the configured rate. A shop
+  elsewhere sets `home_country`; a shop that wants one rate everywhere registers its own `TaxRuleInterface`.
 
 ## [2.0.0-RC3] - Unreleased
 

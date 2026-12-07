@@ -12,12 +12,14 @@ use Contenir\Commerce\Exception\PurchaseItemMismatchException;
 use Contenir\Commerce\Exception\UnshippableException;
 use Contenir\Commerce\Model\Repository\ItemRepository;
 use Contenir\Commerce\Money\Money;
+use Contenir\Commerce\Money\TaxRate;
 use Contenir\Commerce\Order\PurchaseItem;
 use Contenir\Commerce\Payment\CheckoutRequest;
 use Contenir\Commerce\Shipping\ShippingOption;
 use Contenir\Commerce\Tests\TestAsset\Entity\SiteItemEntity;
 use Contenir\Commerce\Tests\TestAsset\Factory\CommerceFactory;
 use Contenir\Commerce\Tests\TestAsset\Shipping\FixedShippingRate;
+use Contenir\Commerce\Tests\TestAsset\Tax\FixedTaxRule;
 use Contenir\Commerce\Tests\Trait\OrderServicesTrait;
 use Contenir\Commerce\Tests\Trait\RateTableTrait;
 use Override;
@@ -102,8 +104,8 @@ final class CheckoutServiceTest extends TestCase
         $order = $checkout->createPendingOrder($this->items(), CommerceFactory::customer());
 
         static::assertSame(
-            ['GG-2026-0001', ['total' => 283_000, 'gst_amount' => 36_913]],
-            [$order->orderRef, $this->orderRow(['total', 'gst_amount'])],
+            ['GG-2026-0001', ['total' => 283_000, 'gst_amount' => 36_913, 'tax_rate' => 150_000]],
+            [$order->orderRef, $this->orderRow(['total', 'gst_amount', 'tax_rate'])],
         );
     }
 
@@ -137,6 +139,24 @@ final class CheckoutServiceTest extends TestCase
         $this->expectExceptionMessage('An order requires at least one item');
 
         $this->checkout->createPendingOrder([], CommerceFactory::customer());
+    }
+
+    #[Test]
+    public function anExportIsRecordedAtTheSamePriceWithNoTax(): void
+    {
+        $this->classify(1, 1);
+        $this->classify(2, 2);
+
+        $this->checkout->createPendingOrder(
+            $this->items(),
+            CommerceFactory::customer(),
+            CommerceFactory::deliveryAddress('GB'),
+        );
+
+        static::assertSame(
+            ['shipping_charge' => 7_500, 'total' => 290_500, 'gst_amount' => 0, 'tax_rate' => 0],
+            $this->orderRow(['shipping_charge', 'total', 'gst_amount', 'tax_rate']),
+        );
     }
 
     #[Test]
@@ -229,12 +249,12 @@ final class CheckoutServiceTest extends TestCase
     public function aShippedOrderRecordsItsDeliveryAddressAndAShippingChargeInItsTotalAndTax(): void
     {
         $this->classify(1, 1);
-        $this->classify(2, 2);
+        $this->classify(2, 3);
 
         $order = $this->checkout->createPendingOrder(
             $this->items(),
             CommerceFactory::customer(),
-            CommerceFactory::deliveryAddress('GB'),
+            CommerceFactory::deliveryAddress('AU'),
         );
 
         static::assertSame(
@@ -246,12 +266,13 @@ final class CheckoutServiceTest extends TestCase
                     'delivery_suburb'    => 'Fitzroy',
                     'delivery_state'     => 'VIC',
                     'delivery_postcode'  => '3065',
-                    'delivery_country'   => 'GB',
-                    'shipping_charge'    => 7_500,
-                    'total'              => 290_500,
-                    'gst_amount'         => 26_409,
+                    'delivery_country'   => 'AU',
+                    'shipping_charge'    => 1_000,
+                    'total'              => 284_000,
+                    'gst_amount'         => 25_818,
+                    'tax_rate'           => 100_000,
                 ],
-                7_500,
+                1_000,
             ],
             [
                 $this->orderRow([
@@ -265,6 +286,7 @@ final class CheckoutServiceTest extends TestCase
                     'shipping_charge',
                     'total',
                     'gst_amount',
+                    'tax_rate',
                 ]),
                 $order->shippingCharge,
             ],
@@ -282,6 +304,22 @@ final class CheckoutServiceTest extends TestCase
         $this->checkoutWith(new ItemRepository($this->em, SiteItemEntity::class))->createPendingOrder(
             [CommerceFactory::purchaseItem(1)],
             CommerceFactory::customer(),
+        );
+    }
+
+    #[Test]
+    public function aSitesOwnTaxRuleSetsTheRateTheOrderRecords(): void
+    {
+        $checkout = $this->checkoutWith(
+            new ItemRepository($this->em),
+            taxRule: new FixedTaxRule(TaxRate::fromPercent(20)),
+        );
+
+        $checkout->createPendingOrder($this->items(), CommerceFactory::customer());
+
+        static::assertSame(
+            ['total' => 283_000, 'gst_amount' => 47_167, 'tax_rate' => 200_000],
+            $this->orderRow(['total', 'gst_amount', 'tax_rate']),
         );
     }
 
@@ -500,6 +538,7 @@ final class CheckoutServiceTest extends TestCase
                     'status'         => 'pending',
                     'total'          => 283_000,
                     'gst_amount'     => 25_727,
+                    'tax_rate'       => 100_000,
                     'customer_notes' => 'Will collect Saturday',
                     'created'        => '2026-08-20 10:00:00',
                     'updated'        => '2026-08-20 10:00:00',
@@ -520,6 +559,7 @@ final class CheckoutServiceTest extends TestCase
                     'status',
                     'total',
                     'gst_amount',
+                    'tax_rate',
                     'customer_notes',
                     'created',
                     'updated',

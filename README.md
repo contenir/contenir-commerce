@@ -24,6 +24,9 @@ The commerce domain for [Contenir](https://github.com/contenir) sites, built on
   replaceable `ShippingRateInterface`; the standard rate table prices zones (sets of countries) by shipping class,
   charging the highest first-item price once and every other unit its each-additional price, and reports a cart it
   cannot ship rather than pricing it at $0;
+- **tax** chosen per order by a replaceable `TaxRuleInterface`, one rate for the items and the shipping, recorded on
+  the order with the tax it gives; the standard rule charges the configured rate on delivery in the home country and
+  none on an export, at the same price;
 - tax-inclusive **money** in integer cents (`Money`, `TaxRate`), with exact rounding at any rate;
 - the transactional **email log**;
 - **Stripe** hosted Checkout, session expiry and refunds behind `PaymentGatewayInterface`, with every Stripe error
@@ -137,6 +140,7 @@ return [
         'order_reference_prefix' => 'ORD',  // ORD-2026-0001
         'currency'               => 'AUD',
         'tax_rate'               => 10,     // percent, included in prices
+        'home_country'           => 'AU',   // where tax_rate applies; elsewhere is an export, without tax
         'tax_label'              => 'GST',
         'item_entity'            => App\Entity\Artwork::class, // and the other *_entity keys
     ],
@@ -168,6 +172,7 @@ for columns of your own, [docs/entities.md](docs/entities.md).
 | `Shipping\ShippingRateInterface`, `Shipping\ShippingOption` | What a cart costs to ship to an address |
 | `Shipping\RateTableShipping`, `Shipping\CombinedParcel`, `Shipping\RatedUnits` | The standard rate table and its charging rule |
 | `Money\Money`, `Money\TaxRate` | Tax-inclusive amounts in integer cents, and tax rates in parts per million |
+| `Tax\TaxRuleInterface`, `Tax\HomeCountryTaxRule` | The tax rate of an order, from its delivery address |
 | `Config\CommerceSettings` | The reference prefix, currency, tax rate and tax label |
 | `Item\ItemStatus` | Whether an item is listed for sale, and its label |
 | `Model\Entity\Abstract*Entity`, `Model\Entity\*Entity` | Attribute-mapped rows (item, item variant, order, order item, email log): abstract bases and their final defaults |
@@ -180,10 +185,10 @@ for columns of your own, [docs/entities.md](docs/entities.md).
 | `Payment\StripeGateway`, `Payment\UnconfiguredGateway` | The shipped gateways |
 | `Payment\CheckoutRequest`, `Payment\CheckoutLineItem`, `Payment\CheckoutSession`, `Payment\RefundResult` | Gateway values |
 | `Exception\*` | Every exception implements `Exception\ExceptionInterface` |
-| `ConfigProvider`, `Module`, `Cart\Factory\*`, `Order\Factory\*`, `Payment\Factory\*`, `Shipping\Factory\*`, `Config\Factory\*`, `Model\Repository\Factory\*` | Container wiring |
+| `ConfigProvider`, `Module`, `Cart\Factory\*`, `Order\Factory\*`, `Payment\Factory\*`, `Shipping\Factory\*`, `Tax\Factory\*`, `Config\Factory\*`, `Model\Repository\Factory\*` | Container wiring |
 
-Every concrete class is `final`. The extension points are `PaymentGatewayInterface`, `DirectChargeGatewayInterface`, `ShippingRateInterface` and the
-`Abstract*Entity` bases. Time is always read through the
+Every concrete class is `final`. The extension points are `PaymentGatewayInterface`, `DirectChargeGatewayInterface`,
+`ShippingRateInterface`, `TaxRuleInterface` and the `Abstract*Entity` bases. Time is always read through the
 PSR-20 `ClockInterface` (`Clock\SystemClock` by default).
 
 The [docs](docs/) folder covers each area:
