@@ -7,11 +7,9 @@ namespace Contenir\Commerce\Tests\Integration\Cart;
 use Contenir\Commerce\Cart\Cart;
 use Contenir\Commerce\Cart\CartCheckout;
 use Contenir\Commerce\Cart\CartPricer;
-use Contenir\Commerce\Config\CommerceSettings;
 use Contenir\Commerce\Exception\InvalidArgumentException;
 use Contenir\Commerce\Exception\ItemUnavailableException;
 use Contenir\Commerce\Model\Repository\ItemRepository;
-use Contenir\Commerce\Order\OrderPricing;
 use Contenir\Commerce\Tests\TestAsset\Factory\CommerceFactory;
 use Contenir\Commerce\Tests\Trait\OrderServicesTrait;
 use Contenir\Commerce\Tests\Trait\RateTableTrait;
@@ -113,7 +111,7 @@ final class CartCheckoutTest extends TestCase
         $this->pricer = new CartPricer(
             new ItemRepository($this->em),
             $this->variants,
-            new OrderPricing($this->rateTable(), new CommerceSettings()),
+            $this->pricing(),
         );
         $this->cartCheckout = new CartCheckout($this->pricer, $this->checkout);
     }

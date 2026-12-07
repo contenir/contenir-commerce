@@ -72,14 +72,16 @@ final class EntityAccessorsTest extends TestCase
         $order->total          = 283_000;
         $order->shippingCharge = 2_500;
         $order->gstAmount      = 25_727;
+        $order->taxRate        = 100_000;
         $order->refundedAmount = 50_000;
 
         static::assertSame(
-            [283_000, 2_500, 25_727, 50_000],
+            [283_000, 2_500, 25_727, 100_000, 50_000],
             [
                 $order->getTotal()->amount,
                 $order->getShippingCharge()->amount,
                 $order->getGstAmount()->amount,
+                $order->getTaxRate()->partsPerMillion,
                 $order->getRefundedAmount()->amount,
             ],
         );
@@ -206,13 +208,14 @@ final class EntityAccessorsTest extends TestCase
         $line    = new OrderItemEntity();
 
         static::assertSame(
-            ['', 'pending', 0, 0, 0, 0, null, null, null, 'listed', null, null, 0, null, null, 0, 0, 1],
+            ['', 'pending', 0, 0, 0, 0, 0, null, null, null, 'listed', null, null, 0, null, null, 0, 0, 1],
             [
                 $order->orderRef,
                 $order->status->value,
                 $order->total,
                 $order->shippingCharge,
                 $order->gstAmount,
+                $order->taxRate,
                 $order->refundedAmount,
                 $order->deliveryCountry,
                 $order->getDeliveryAddress(),

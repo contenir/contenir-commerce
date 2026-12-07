@@ -5,8 +5,8 @@ and the `v0.*` tags under the old name, `contenir/commerce`.
 
 From 0.2 to 2.0.0-RC2 the database tables and columns are unchanged. 2.0.0-RC3 replaces the gallery's artworks with
 items and variants, and renames the order tables, and after RC3 `commerce_order` gains `refunded_amount`, `carrier`,
-`tracking_number`, `dispatched_at`, `delivered_at`, the delivery address and the shipping charge, `item_variant` gains its
-shipping class, and the rate table's four tables are new: see below.
+`tracking_number`, `dispatched_at`, `delivered_at`, the delivery address, the shipping charge and the tax rate,
+`item_variant` gains its shipping class, and the rate table's four tables are new: see below.
 
 ## After 2.0.0-RC3
 
@@ -181,10 +181,11 @@ without an address behave as before. See [docs/shipping.md](docs/shipping.md).
   Then fill the zones, their countries, the classes and the rates, and set each shipped variant's
   `shipping_class_id`. A variant without a class, a class without a rate for a zone, or a country in no zone cannot be
   shipped: `createPendingOrder()` with an address throws `UnshippableException`.
-- **Constructing `CheckoutService` yourself.** It takes a sixth argument, the `ShippingRateInterface`:
+- **Constructing `CheckoutService` yourself.** It takes a sixth argument, the `OrderPricing` (which prices shipping
+  through the `ShippingRateInterface` and tax through the `TaxRuleInterface`):
 
   ```php
-  new CheckoutService($store, $inventory, new PurchaseItemCheck(), $gateway, $settings, $container->get(ShippingRateInterface::class));
+  new CheckoutService($store, $inventory, new PurchaseItemCheck(), $gateway, $settings, $container->get(OrderPricing::class));
   ```
 
   Sites that take it (or `OrderManager`) from the container need no change.
@@ -194,6 +195,42 @@ without an address behave as before. See [docs/shipping.md](docs/shipping.md).
   shipping option.
 - **Your own shipping rules.** Register a factory for `Contenir\Commerce\Shipping\ShippingRateInterface` returning your
   implementation; it must throw `UnshippableException` rather than price an item it cannot ship at $0.
+
+### The tax rate of an order
+
+Each order now records the tax rate it was charged at, chosen by `Tax\TaxRuleInterface` from its delivery address.
+The standard rule, `HomeCountryTaxRule`, gives the configured `tax_rate` for delivery in the home country
+(`contenir_commerce.home_country`, `AU` by default), and for an order that is not shipped, and **no tax for delivery
+anywhere else**, at the same price. See [docs/money.md](docs/money.md#the-tax-rate-of-an-order).
+
+- **Exports are recorded without tax.** Before, every order recorded the configured rate. An order delivered outside
+  the home country now has `taxRate` and `gstAmount` 0, and its total is unchanged. A shop outside Australia sets
+  `home_country`, or its domestic orders are recorded as exports. A shop that charges one rate wherever it ships
+  registers its own rule:
+
+  ```php
+  final readonly class OneRateEverywhere implements Contenir\Commerce\Tax\TaxRuleInterface
+  {
+      public function __construct(private Contenir\Commerce\Money\TaxRate $rate) {}
+
+      public function rateFor(?Contenir\Commerce\Order\DeliveryAddress $address): Contenir\Commerce\Money\TaxRate
+      {
+          return $this->rate;
+      }
+  }
+  ```
+
+- **Database.** Add the column and record the rate existing orders were created at (the configured rate, in parts per
+  million: 10% is 100000) (MySQL):
+
+  ```sql
+  ALTER TABLE commerce_order ADD tax_rate int unsigned NOT NULL DEFAULT 0 AFTER gst_amount;
+  UPDATE commerce_order SET tax_rate = 100000;
+  ```
+
+  Orders migrated from another system that recorded a percentage convert it with `ROUND(percent * 10000)`.
+- **`OrderPricing`** takes the `TaxRuleInterface` as its second argument, in place of `CommerceSettings`, and
+  `OrderTotals` gains a fifth property, `taxRate`.
 
 ## From 2.0.0-RC2 to 2.0.0-RC3
 

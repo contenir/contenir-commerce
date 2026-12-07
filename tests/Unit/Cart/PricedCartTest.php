@@ -8,6 +8,7 @@ use Contenir\Commerce\Cart\Cart;
 use Contenir\Commerce\Cart\PricedCart;
 use Contenir\Commerce\Cart\PricedLine;
 use Contenir\Commerce\Money\Money;
+use Contenir\Commerce\Money\TaxRate;
 use Contenir\Commerce\Order\OrderTotals;
 use Contenir\Commerce\Order\PurchaseItem;
 use Contenir\Commerce\Tests\TestAsset\Factory\CommerceFactory;
@@ -28,7 +29,7 @@ final class PricedCartTest extends TestCase
         return new PricedCart(
             Cart::empty(),
             $lines,
-            new OrderTotals(Money::zero(), Money::zero(), Money::zero(), Money::zero()),
+            new OrderTotals(Money::zero(), Money::zero(), Money::zero(), Money::zero(), TaxRate::gst()),
         );
     }
 

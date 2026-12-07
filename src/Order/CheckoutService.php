@@ -21,7 +21,6 @@ use Contenir\Commerce\Payment\CheckoutRequest;
 use Contenir\Commerce\Payment\CheckoutSession;
 use Contenir\Commerce\Payment\PaymentGatewayInterface;
 use Contenir\Commerce\Shipping\ShippingOption;
-use Contenir\Commerce\Shipping\ShippingRateInterface;
 use Contenir\Db\Model\Exception\ExceptionInterface as DbModelException;
 use Throwable;
 
@@ -45,7 +44,7 @@ final readonly class CheckoutService
         private PurchaseItemCheck $itemCheck,
         private PaymentGatewayInterface $gateway,
         private CommerceSettings $settings,
-        private ShippingRateInterface $shipping,
+        private OrderPricing $pricing,
     ) {}
 
     /**
@@ -109,10 +108,10 @@ final readonly class CheckoutService
      * unit price, and its title and variant label where the item and
      * variant have them, must match them as stored: the order never trusts
      * the caller's prices. The
-     * reference takes the configured prefix. The total, shipping charge and
-     * tax (gstAmount) are worked out by OrderPricing, as CartPricer shows
-     * them for a cart. The order and its lines are written in one
-     * transaction.
+     * reference takes the configured prefix. The total, shipping charge,
+     * tax rate and tax (gstAmount) are worked out by OrderPricing, as
+     * CartPricer shows them for a cart. The order and its lines are written
+     * in one transaction.
      *
      * With a delivery address the order is shipped: the shipping rate
      * prices the items for the address, and its first option's charge is
@@ -142,7 +141,7 @@ final readonly class CheckoutService
         $listed = $this->inventory->available($items);
         $this->itemCheck->assertListed($listed);
 
-        $totals = (new OrderPricing($this->shipping, $this->settings))->totalsFor($items, $deliveryAddress);
+        $totals = $this->pricing->totalsFor($items, $deliveryAddress);
 
         return $this->store->transactional(
             /**
@@ -191,6 +190,7 @@ final readonly class CheckoutService
         $order->status         = OrderStatus::Pending;
         $order->shippingCharge = $totals->shipping->amount;
         $order->total          = $totals->total->amount;
+        $order->taxRate        = $totals->taxRate->partsPerMillion;
         $order->gstAmount      = $totals->tax->amount;
         $order->created        = $now;
         $order->updated        = $now;

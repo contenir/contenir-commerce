@@ -44,6 +44,8 @@ use Contenir\Commerce\Payment\Factory\StripeGatewayFactory;
 use Contenir\Commerce\Payment\PaymentGatewayInterface;
 use Contenir\Commerce\Shipping\Factory\RateTableShippingFactory;
 use Contenir\Commerce\Shipping\ShippingRateInterface;
+use Contenir\Commerce\Tax\Factory\HomeCountryTaxRuleFactory;
+use Contenir\Commerce\Tax\TaxRuleInterface;
 use Psr\Clock\ClockInterface;
 
 /**
@@ -95,6 +97,7 @@ final class ConfigProvider
                 PaymentGatewayInterface::class       => StripeGatewayFactory::class,
                 CommerceSettings::class              => CommerceSettingsFactory::class,
                 ShippingRateInterface::class         => RateTableShippingFactory::class,
+                TaxRuleInterface::class              => HomeCountryTaxRuleFactory::class,
                 OrderPricing::class                  => OrderPricingFactory::class,
                 CartEditor::class                    => CartEditorFactory::class,
                 CartPricer::class                    => CartPricerFactory::class,

@@ -14,7 +14,8 @@
 | `OrderStore`, `ItemInventory`, `Refunder` (internal) | `Order\Factory\OrderStoreFactory`, `ItemInventoryFactory`, `RefunderFactory` |
 | `PurchaseItemCheck` (internal) | invokable |
 | `CommerceSettings` | `Config\Factory\CommerceSettingsFactory`, from the `contenir_commerce` key |
-| `OrderPricing` | `Order\Factory\OrderPricingFactory`, over `ShippingRateInterface` and `CommerceSettings` |
+| `TaxRuleInterface` | `Tax\Factory\HomeCountryTaxRuleFactory`: the standard rule, `HomeCountryTaxRule`, with the configured rate and home country |
+| `OrderPricing` | `Order\Factory\OrderPricingFactory`, over `ShippingRateInterface` and `TaxRuleInterface` |
 | `CartEditor`, `CartPricer`, `CartCheckout` | `Cart\Factory\CartEditorFactory` (with `cart_max_quantity`), `CartPricerFactory`, `CartCheckoutFactory` |
 | `PaymentGatewayInterface` | `Payment\Factory\StripeGatewayFactory`: `StripeGateway`, or `UnconfiguredGateway` without a key |
 | `SystemClock` (alias `Psr\Clock\ClockInterface`) | invokable |
@@ -93,6 +94,7 @@ return [
         'order_reference_prefix' => 'GG',   // GG-2026-0001
         'currency'               => 'NZD',
         'tax_rate'               => 15,     // percent, included in every price
+        'home_country'           => 'NZ',   // where tax_rate applies
         'tax_label'              => 'GST',
         'item_entity'            => App\Entity\Artwork::class,
     ],
@@ -105,6 +107,7 @@ return [
 | `currency` | `AUD` | Three letters, either case (an ISO 4217 code). Stored upper case; sent to Stripe lower case |
 | `tax_rate` | `10` | An int or float from 0 to 100, the percentage of tax included in prices. A numeric string is refused |
 | `tax_label` | `GST` | A non-empty string, for templates: `CommerceSettings::$taxLabel` |
+| `home_country` | `AU` | Two letters, either case: the country whose deliveries pay `tax_rate` under `HomeCountryTaxRule`; deliveries elsewhere pay none |
 | `item_entity` | `ItemEntity` | A class extending `AbstractItemEntity` |
 | `item_variant_entity` | `ItemVariantEntity` | A class extending `AbstractItemVariantEntity` |
 | `order_entity` | `OrderEntity` | A class extending `AbstractOrderEntity` |
@@ -113,15 +116,18 @@ return [
 | `cart_max_quantity` | `99` | An int of at least 1: the most units of one variant a cart line may hold (`CartEditor`) |
 
 A null value takes the default. A value of the wrong type, an empty prefix or label, a currency that is not three
-letters, a rate outside 0 to 100 (or `NAN`, `INF`), or a class that does not exist or does not extend its base throws
-`Exception\ConfigurationException` naming the key, when the service is first built.
+letters, a rate outside 0 to 100 (or `NAN`, `INF`), a home country that is not two letters, or a class that does not
+exist or does not extend its base throws `Exception\ConfigurationException` naming the key, when the service is first
+built.
 
 `CommerceSettings` holds the validated values: `orderReferencePrefix`, `currency`, `taxRate` (a `Money\TaxRate`) and
 `taxLabel`. Constructing it in code validates the same way. The package is single-currency: `Money` does not carry a
 currency, and `Money::format()` always prints `$`.
 
-The configured rate sets the tax recorded on each new order (`gstAmount`; the column keeps its name). Orders already
-stored keep the tax they were created with.
+The tax rule (`TaxRuleInterface`, see [money and tax](money.md#the-tax-rate-of-an-order)) sets the rate recorded on
+each new order (`taxRate`) and the tax it gives (`gstAmount`; the column keeps its name): the configured rate for
+delivery in the home country, or for an order that is not shipped, and none for an export. Orders already stored keep
+the rate and tax they were created with.
 
 ## Database
 

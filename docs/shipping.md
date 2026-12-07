@@ -51,7 +51,8 @@ $order->getShippingCharge();   // Money, included in getTotal() and getGstAmount
 After checking the items (availability, prices, titles and labels, as before), `CheckoutService` asks the configured
 `ShippingRateInterface` for the options for the items and the address, and records the **first** option's charge.
 The order's total is the items plus the shipping charge, and its tax (`gstAmount`) is worked out on that total at the
-configured rate. A cart that cannot be shipped to the address throws `UnshippableException` and nothing is written.
+rate the tax rule chooses for the address (`taxRate`; see [money and tax](money.md#the-tax-rate-of-an-order)): one
+rate for the items and the shipping, none for an export under the standard rule. A cart that cannot be shipped to the address throws `UnshippableException` and nothing is written.
 The charge is always worked out on the server: `createPendingOrder()` does not accept one.
 
 Without an address the order is not shipped, exactly as before: no delivery columns, and a shipping charge of $0.

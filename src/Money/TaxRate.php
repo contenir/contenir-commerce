@@ -32,9 +32,29 @@ final readonly class TaxRate
 
     private const int MAX_PERCENT = 100;
 
+    private const int MAX_PARTS_PER_MILLION = 1_000_000;
+
     private function __construct(
         public int $partsPerMillion,
     ) {}
+
+    /**
+     * A rate as stored: an order's tax_rate column, say.
+     *
+     * @throws InvalidArgumentException When the rate is not from 0 to 1,000,000 parts per million (0% to 100%).
+     */
+    public static function fromPartsPerMillion(int $partsPerMillion): self
+    {
+        if ($partsPerMillion < 0 || $partsPerMillion > self::MAX_PARTS_PER_MILLION) {
+            throw new InvalidArgumentException(sprintf(
+                'A tax rate must be from 0 to %d parts per million, got %d',
+                self::MAX_PARTS_PER_MILLION,
+                $partsPerMillion,
+            ));
+        }
+
+        return new self($partsPerMillion);
+    }
 
     /**
      * @throws InvalidArgumentException When the rate is not a finite percentage from 0 to 100.
@@ -60,8 +80,21 @@ final readonly class TaxRate
         return new self(self::GST_PARTS_PER_MILLION);
     }
 
+    /**
+     * No tax: an export, say.
+     */
+    public static function none(): self
+    {
+        return new self(0);
+    }
+
     public function equals(self $other): bool
     {
         return $this->partsPerMillion === $other->partsPerMillion;
+    }
+
+    public function isNone(): bool
+    {
+        return 0 === $this->partsPerMillion;
     }
 }
