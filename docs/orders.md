@@ -185,6 +185,18 @@ it now stands: `AlreadyCompleted`, with its stock taken, its voucher used and `O
 whether or not its variants' stock is tracked. An order cancelled while its payment completed is refunded and stays
 `cancelled` (`RefundedCancelled`).
 
+A cancelled order's late payment is refunded the same way: before calling the gateway, the completion records the
+refund with one conditional update, the first write of the transaction the refund runs in
+(`OrderRepository::markCancelledRefunded()`):
+
+```sql
+UPDATE commerce_order SET refunded_at = ? WHERE order_id = ? AND status = 'cancelled' AND refunded_at IS NULL
+```
+
+Of two completions of the same cancelled order at once, the second matches no row and reports `RefundedCancelled`
+without refunding, so `RefundRecorded` is dispatched once. A refund that fails rolls the update back, so a retry
+refunds.
+
 If any line of the order cannot be claimed, the transaction is rolled back, returning the units already claimed for
 it and the order to `pending`, and the payment takes the race-refund path, which moves the order from `pending` the
 same way before refunding: if another completion of the same order settled it in the meantime, the claim was lost to

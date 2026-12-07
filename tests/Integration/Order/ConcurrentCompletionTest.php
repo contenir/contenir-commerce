@@ -178,6 +178,44 @@ final class ConcurrentCompletionTest extends TestCase
     }
 
     #[Test]
+    public function aSecondCompletionOfACancelledOrderDoesNotRecordItsRefundAgain(): void
+    {
+        $order = $this->first->checkout->createPendingOrder(
+            [CommerceFactory::purchaseItem(1)],
+            CommerceFactory::customer(),
+        );
+        $this->first->checkout->beginCheckout($order, 'https://example.test/thanks', 'https://example.test/cart');
+        $this->holder->exec("UPDATE commerce_order SET status = 'cancelled' WHERE order_id = 1");
+        $this->gateway->completeSession('cs_fake_1', 'pi_late');
+        $webhook = null;
+        $this->gateway->beforeNextRetrieval(function () use (&$webhook): void {
+            $webhook = $this->first->completion->completeFromCheckoutSession('cs_fake_1');
+            $this->clock->moveTo('2026-08-20 10:05:00');
+        });
+
+        $thankYouPage = $this->second->completion->completeFromCheckoutSession('cs_fake_1');
+
+        static::assertSame(
+            [
+                CompletionOutcome::RefundedCancelled,
+                CompletionOutcome::RefundedCancelled,
+                185_000,
+                ['contenir-commerce-cancelled-refund-pi_late'],
+                ['cancelled', '2026-08-20 10:00:00', 185_000, '2026-08-20 10:00:00'],
+                [['refund 185000 full @ 2026-08-20 10:00:00'], []],
+            ],
+            [
+                $webhook instanceof CompletionResult ? $webhook->outcome : null,
+                $thankYouPage->outcome,
+                $thankYouPage->order->refundedAmount,
+                array_map(static fn(array $refund): ?string => $refund['idempotencyKey'], $this->gateway->refunds),
+                $this->refundRow(1),
+                [$this->first->events->moves(), $this->second->events->moves()],
+            ],
+        );
+    }
+
+    #[Test]
     public function aSecondCompletionOfTheSameOrderDoesNotRefundTheOrderThatWon(): void
     {
         $order = $this->first->checkout->createPendingOrder([CommerceFactory::purchaseItem(
@@ -432,6 +470,23 @@ final class ConcurrentCompletionTest extends TestCase
         $statement->execute(['id' => $orderId]);
 
         return $statement->fetchColumn();
+    }
+
+    /**
+     * The order's status, when it was paid, how much was refunded and when.
+     *
+     * @return list<mixed>
+     */
+    private function refundRow(int $orderId): array
+    {
+        $statement = $this->holder->prepare(
+            'SELECT status, paid_at, refunded_amount, refunded_at FROM commerce_order WHERE order_id = :id',
+        );
+        $statement->execute(['id' => $orderId]);
+
+        $row = $statement->fetch(PDO::FETCH_NUM);
+
+        return is_array($row) ? $row : [];
     }
 
     private function stockVariantOne(?int $stock): void

@@ -210,10 +210,15 @@ final readonly class CompletionService
     /**
      * A cancelled order whose session was paid after all (the order was
      * cancelled while the buyer was paying) is refunded in full and stays
-     * cancelled. The listeners are told of the refund once it is saved.
+     * cancelled. The refund is recorded in the database with a conditional
+     * update, the first write of its transaction, so of two completions of
+     * the same cancelled order at once only one refunds it and tells the
+     * listeners, once it has committed; the other finds it refunded.
      *
      * @throws PaymentFailedException
+     * @throws ConfigurationException When the order repository has no adapter.
      * @throws DbModelException
+     * @throws Throwable Database and payment errors, after rolling back.
      */
     private function settleCancelled(AbstractOrderEntity $order, string $sessionId): CompletionResult
     {
@@ -226,16 +231,38 @@ final readonly class CompletionService
             return new CompletionResult($order, CompletionOutcome::NotPaid);
         }
 
-        $order->stripePaymentIntentId = $session->paymentIntentId;
-        $left                         = $order->getTotal()->subtract($order->getRefundedAmount());
-        $this->refunder->refundInFull($order, 'cancelled');
+        $now      = $this->store->now();
+        $left     = $order->getTotal()->subtract($order->getRefundedAmount());
+        $refunded = $this->store->transactional(
+            /**
+             * @throws PaymentFailedException
+             * @throws ConfigurationException
+             * @throws OrderNotFoundException
+             * @throws DbModelException
+             */
+            function () use ($order, $session, $now): bool {
+                if (! $this->store->markCancelledRefunded($order, $now)) {
+                    return false;
+                }
 
-        $now                   = $this->store->now();
-        $order->refundedAmount = $order->total;
-        $order->paidAt         = $now;
-        $order->refundedAt     = $now;
-        $order->updated        = $now;
-        $this->store->save($order);
+                $order->stripePaymentIntentId = $session->paymentIntentId;
+                $this->refunder->refundInFull($order, 'cancelled');
+
+                $order->refundedAmount = $order->total;
+                $order->paidAt         = $now;
+                $order->refundedAt     = $now;
+                $order->updated        = $now;
+                $this->store->save($order);
+
+                return true;
+            },
+        );
+        if (! $refunded) {
+            $this->store->refresh($order);
+
+            return new CompletionResult($order, CompletionOutcome::RefundedCancelled);
+        }
+
         $this->events->dispatch(new RefundRecorded($order, $left, full: true, at: $now));
 
         return new CompletionResult($order, CompletionOutcome::RefundedCancelled);
@@ -314,7 +341,9 @@ final readonly class CompletionService
      * its late payment refunded; any other is already settled.
      *
      * @throws PaymentFailedException
+     * @throws ConfigurationException When the order repository has no adapter.
      * @throws DbModelException
+     * @throws Throwable Database and payment errors, after rolling back.
      */
     private function settleSettled(AbstractOrderEntity $order, string $sessionId): CompletionResult
     {

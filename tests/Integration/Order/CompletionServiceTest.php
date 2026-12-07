@@ -141,6 +141,43 @@ final class CompletionServiceTest extends TestCase
     }
 
     #[Test]
+    public function aFailedRefundOfACancelledOrderRollsBackAndARetryRefundsOnce(): void
+    {
+        $order = $this->checkedOutOrder();
+        $this->fulfilment->cancelOrder($order);
+        $this->gateway->completeSession('cs_fake_1', 'pi_late');
+        $this->gateway->failRefunds();
+
+        try {
+            $this->completion->completeFromCheckoutSession('cs_fake_1');
+            static::fail('Expected PaymentFailedException');
+        } catch (PaymentFailedException) {
+            $afterFailure = $this->orderRow(['refunded_amount', 'refunded_at']);
+        }
+
+        $retry = new FakePaymentGateway();
+        $retry->completeSession('cs_fake_1', 'pi_late');
+        $result = $this->completionWith($retry)->completeFromCheckoutSession('cs_fake_1');
+
+        static::assertSame(
+            [
+                ['refunded_amount' => 0, 'refunded_at' => null],
+                CompletionOutcome::RefundedCancelled,
+                ['contenir-commerce-cancelled-refund-pi_late'],
+                ['refunded_amount' => 283_000, 'refunded_at' => '2026-08-20 10:00:00'],
+                ['pending -> cancelled @ 2026-08-20 10:00:00', 'refund 283000 full @ 2026-08-20 10:00:00'],
+            ],
+            [
+                $afterFailure,
+                $result->outcome,
+                array_map(static fn(array $refund): ?string => $refund['idempotencyKey'], $retry->refunds),
+                $this->orderRow(['refunded_amount', 'refunded_at']),
+                $this->events->moves(),
+            ],
+        );
+    }
+
+    #[Test]
     public function aFailingListenerCannotUndoTheRefundOfAnOrderCancelledWhileItsPaymentLostTheRace(): void
     {
         $order      = $this->checkedOutOrder();

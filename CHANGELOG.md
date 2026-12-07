@@ -136,12 +136,21 @@ rate; vouchers; and the billing address and newsletter opt-in. See "After
   the event dispatched twice, so a listener that emails the buyer sent two confirmations. A completion now moves the
   order from `pending` with a conditional update (`OrderRepository::markPaid()`), the first write of its
   transaction. An order cancelled while its payment completed is refunded and stays cancelled, without taking stock.
+- Completing a cancelled order's late payment twice at once refunds it and dispatches `RefundRecorded` once: the
+  second completion reports `RefundedCancelled` without calling the gateway. Before, both completions found the order
+  not yet refunded, so both refunded it (the idempotency key kept Stripe to one refund) and both dispatched
+  `RefundRecorded`, so a listener that emails the buyer sent two refund emails. The refund is now recorded with a
+  conditional update on `refunded_at` (`OrderRepository::markCancelledRefunded()`), the first write of the
+  transaction the refund runs in; a refund that fails rolls it back, so a retry refunds.
 
 ### Changed
 
 - **Breaking:** `CompletionService` needs `OrderRepository` built with the database adapter the `EntityManager`
   runs on, as `DirectChargeService` already did; `RepositoryFactory` passes it. Built without it, completing a
   checkout throws `ConfigurationException`.
+- `OrderRepository` takes contenir-db-model's `TypeRegistry` as an optional fourth argument, to write the time
+  `markCancelledRefunded()` records; `RepositoryFactory` passes the container's. Without it the registry's defaults
+  are used.
 - **Breaking:** cancelling a `paid` (or the new `processing`) order refunds what is left of it through the gateway,
   and records `refundedAmount` at the total and `refundedAt`; a refund that fails leaves the order as it was. Before,
   a paid order was cancelled and the payment kept. Cancelling an `awaiting_pickup` order is unchanged.
