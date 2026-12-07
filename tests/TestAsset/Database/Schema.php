@@ -45,6 +45,7 @@ final class Schema
                 delivery_address_2 TEXT, delivery_suburb TEXT, delivery_state TEXT, delivery_postcode TEXT,
                 delivery_country TEXT, status TEXT NOT NULL DEFAULT \'pending\',
                 total INTEGER NOT NULL DEFAULT 0, shipping_charge INTEGER NOT NULL DEFAULT 0,
+                discount INTEGER NOT NULL DEFAULT 0, voucher_id INTEGER, voucher_code TEXT, voucher_redeemed_at TEXT,
                 gst_amount INTEGER NOT NULL DEFAULT 0, tax_rate INTEGER NOT NULL DEFAULT 0,
                 refunded_amount INTEGER NOT NULL DEFAULT 0,
                 stripe_checkout_session_id TEXT, stripe_payment_intent_id TEXT, direct_charge_id TEXT, customer_notes TEXT,
@@ -82,6 +83,12 @@ final class Schema
                 UNIQUE (shipping_class_id, shipping_zone_id)
             )',
             'CREATE INDEX shipping_rate_zone ON shipping_rate (shipping_zone_id, first_item)',
+            'CREATE TABLE commerce_voucher (
+                voucher_id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT NOT NULL UNIQUE,
+                discount_type TEXT NOT NULL DEFAULT \'amount\', discount_value INTEGER NOT NULL DEFAULT 0,
+                minimum_spend INTEGER, starts_at TEXT, ends_at TEXT, usage_limit INTEGER,
+                times_used INTEGER NOT NULL DEFAULT 0, created TEXT, updated TEXT
+            )',
             'CREATE TABLE email_log (
                 email_log_id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER, recipient TEXT NOT NULL,
                 subject TEXT NOT NULL, message_class TEXT, status TEXT NOT NULL, error TEXT, created TEXT

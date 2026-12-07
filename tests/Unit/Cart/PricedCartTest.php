@@ -55,6 +55,12 @@ final class PricedCartTest extends TestCase
     }
 
     #[Test]
+    public function aCartPricedWithoutAVoucherHasNoVoucherProblem(): void
+    {
+        static::assertNull(self::cart([])->voucherProblem);
+    }
+
+    #[Test]
     public function aCartThatCanAllBeBoughtHasNothingUnavailable(): void
     {
         $cart = self::cart([self::line(7, available: true), self::line(9, available: true)]);

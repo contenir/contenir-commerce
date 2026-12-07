@@ -13,6 +13,7 @@ use Contenir\Commerce\Model\Entity\ShippingClassEntity;
 use Contenir\Commerce\Model\Entity\ShippingRateEntity;
 use Contenir\Commerce\Model\Entity\ShippingZoneCountryEntity;
 use Contenir\Commerce\Model\Entity\ShippingZoneEntity;
+use Contenir\Commerce\Model\Entity\VoucherEntity;
 use Contenir\Db\Model\Metadata\AttributeMetadataFactory;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
@@ -70,6 +71,10 @@ final class EntityMappingTest extends TestCase
                     'status',
                     'total',
                     'shipping_charge',
+                    'discount',
+                    'voucher_id',
+                    'voucher_code',
+                    'voucher_redeemed_at',
                     'gst_amount',
                     'tax_rate',
                     'refunded_amount',
@@ -141,6 +146,23 @@ final class EntityMappingTest extends TestCase
                     'width',
                     'depth',
                     'sequence',
+                    'created',
+                    'updated',
+                ],
+            ],
+            'voucher'               => [
+                VoucherEntity::class,
+                'commerce_voucher',
+                [
+                    'voucher_id',
+                    'code',
+                    'discount_type',
+                    'discount_value',
+                    'minimum_spend',
+                    'starts_at',
+                    'ends_at',
+                    'usage_limit',
+                    'times_used',
                     'created',
                     'updated',
                 ],

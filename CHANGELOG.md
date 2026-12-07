@@ -6,8 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased] - 2026-10-19
 
-Partial refunds; shipping statuses, dispatch details, status and refund events; shipping; the cart; and a per-order
-tax rate. See "After
+Partial refunds; shipping statuses, dispatch details, status and refund events; shipping; the cart; a per-order tax
+rate; and vouchers. See "After
 2.0.0-RC3" in [UPGRADE-2.0.md](UPGRADE-2.0.md).
 
 ### Added
@@ -98,6 +98,22 @@ tax rate. See "After
   `AbstractOrderEntity::$taxRate` (the `tax_rate` column, in parts per million) and `getTaxRate()`. **The
   `commerce_order` table needs the new column** (MySQL, in [UPGRADE-2.0.md](UPGRADE-2.0.md#the-tax-rate-of-an-order)).
 - `TaxRate::fromPartsPerMillion()`, `TaxRate::none()` and `TaxRate::isNone()`.
+- Vouchers ([docs/vouchers.md](docs/vouchers.md)): `Model\Entity\VoucherEntity` (`commerce_voucher`), a code taking a
+  fixed amount or a percentage (`Discount\VoucherDiscountType`) off the items, never the shipping, with an optional
+  minimum spend, start and end, and use limit, checked by `Discount\VoucherRules`; `Model\Repository\VoucherRepository`
+  (`findOneByCode()`, `getByCode()`, `redeemFor()`); `Discount\VoucherProblem`, `Discount\VoucherRedemption` and
+  `Exception\VoucherRejectedException`.
+- A voucher code on `CartPricer::price()`, `CartCheckout::createPendingOrder()`, `CheckoutService::createPendingOrder()`
+  and `OrderManager::createPendingOrder()`. The discount comes off in `OrderPricing`, before the shipping and the tax;
+  `OrderTotals` gains `discount` and `voucher`, and `PricedCart` gains `voucherProblem`. The order records
+  `AbstractOrderEntity::$discount` (`getDiscount()`), `$voucherId`, `$voucherCode` and `$voucherRedeemedAt`. **The
+  `commerce_voucher` table and the `commerce_order` columns are new** (MySQL, in
+  [docs/vouchers.md](docs/vouchers.md#database)).
+- A voucher is used up only when its order's payment completes, in the completion's transaction, with conditional
+  updates: of two payments racing for its last use the first takes it, and the second completes with its discount and
+  `CompletionResult::$voucherLost`.
+- `CheckoutRequest::$discount` (`Payment\CheckoutDiscount`): `beginCheckout()` sends an order's discount, and
+  `StripeGateway` takes it off the line items with a one-off amount-off coupon.
 
 ### Fixed
 
@@ -126,6 +142,10 @@ tax rate. See "After
 - **Breaking:** `CheckoutService`'s constructor takes a sixth argument, the `OrderPricing` it records orders with (and
   through it the shipping rate and the tax rule); the container supplies it. `OrderPricing`'s constructor takes the
   `TaxRuleInterface` in place of `CommerceSettings`.
+- **Breaking:** `CheckoutService`'s constructor takes a seventh argument, the `VoucherRepository`; `CartPricer`'s a
+  fourth, the `VoucherRepository`; and `OrderPricing`'s a third, the `ClockInterface`. The container supplies them.
+- **Breaking:** `AbstractOrderEntity` maps `discount`, `voucher_id`, `voucher_code` and `voucher_redeemed_at`, so
+  `commerce_order` needs them before upgrading, and `commerce_voucher` must exist.
 - **Breaking:** an order delivered outside the home country (Australia unless `home_country` says otherwise) records
   no tax (`taxRate` and `gstAmount` 0) at the same price. Before, every order recorded the configured rate. A shop
   elsewhere sets `home_country`; a shop that wants one rate everywhere registers its own `TaxRuleInterface`.

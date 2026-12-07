@@ -13,7 +13,8 @@ interface PaymentGatewayInterface
 ```
 
 Every method throws `Exception\PaymentFailedException` when the provider cannot complete it. Implement the
-interface for another provider, or for a test double. `expireCheckoutSession()` was added in 2.0.0-RC2: custom
+interface for another provider, or for a test double. A gateway must charge the line items less
+`CheckoutRequest::$discount`, plus `CheckoutRequest::$shipping`, or the payment will not match the order's total. `expireCheckoutSession()` was added in 2.0.0-RC2: custom
 implementations must add it.
 
 ### Expiring a session
@@ -38,6 +39,12 @@ default), with stripe-php 22 (API version `2026-09-30.endive`).
   `shipping_options[0].shipping_rate_data` with `type` `fixed_amount`, the option's label as `display_name`, and
   `fixed_amount` (`amount` in cents, `currency`). `CheckoutService` sends it for every shipped order, a $0 charge
   included, so the session's total is the order's.
+- `CheckoutRequest::$discount` (a `Payment\CheckoutDiscount`: a label and an amount), when given, is what the order
+  takes off its line items, never the shipping. The gateway first creates a one-off coupon (`coupons.create` with
+  `amount_off`, `currency`, `duration` `once`, `max_redemptions` 1, and the label as `name` when it is 40 characters
+  or fewer), then sends it as the session's `discounts[0].coupon`. Stripe takes a coupon off the line items only, so
+  the session comes to the order's total. `CheckoutService` sends it for every order with a discount, labelled with
+  its voucher code. A coupon Stripe refuses fails the checkout before a session is created.
 - Every stripe-php exception (API, network, authentication, rate limit, invalid argument) is rethrown as
   `PaymentFailedException`, with the Stripe exception as its previous.
 - A refund with an idempotency key sends it as Stripe's `Idempotency-Key` header, so repeating it refunds once.

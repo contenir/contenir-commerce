@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Contenir\Commerce\Tests\Unit\Exception;
 
+use Contenir\Commerce\Discount\VoucherProblem;
 use Contenir\Commerce\Exception\ConfigurationException;
 use Contenir\Commerce\Exception\ExceptionInterface;
 use Contenir\Commerce\Exception\InvalidArgumentException;
@@ -16,6 +17,7 @@ use Contenir\Commerce\Exception\PaymentFailedException;
 use Contenir\Commerce\Exception\PurchaseItemMismatchException;
 use Contenir\Commerce\Exception\SensitiveDataException;
 use Contenir\Commerce\Exception\UnshippableException;
+use Contenir\Commerce\Exception\VoucherRejectedException;
 use Contenir\Commerce\Money\Money;
 use Contenir\Commerce\Order\OrderStatus;
 use Contenir\Commerce\Order\PurchaseItem;
@@ -152,6 +154,10 @@ final class ExceptionsTest extends TestCase
                 new InvalidArgumentException('bad'),
                 'bad',
             ],
+            'rejected voucher'       => [
+                VoucherRejectedException::forProblem('WINTER', VoucherProblem::Expired),
+                'Voucher "WINTER" cannot be used: expired',
+            ],
         ];
     }
 
@@ -208,6 +214,17 @@ final class ExceptionsTest extends TestCase
         $exception = PaymentFailedException::fromProvider('refund Stripe payment', $previous);
 
         static::assertSame([$previous, 0], [$exception->getPrevious(), $exception->getCode()]);
+    }
+
+    #[Test]
+    public function aRejectedVoucherCarriesItsCodeAndProblem(): void
+    {
+        $exception = VoucherRejectedException::forProblem('WINTER', VoucherProblem::UsedUp);
+
+        static::assertSame(['WINTER', VoucherProblem::UsedUp], [
+            $exception->getVoucherCode(),
+            $exception->getProblem(),
+        ]);
     }
 
     #[DataProvider('messageProvider')]

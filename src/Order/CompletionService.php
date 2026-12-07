@@ -32,6 +32,11 @@ use Throwable;
  * issues carry idempotency keys, so a retry after a failure part-way
  * through never refunds twice.
  *
+ * A voucher is used up only here, when the payment completes, in the same
+ * transaction as the stock claims, with a conditional update: of two
+ * payments racing for a voucher's last use, the first uses it and the
+ * second still completes with its discount, reported as voucherLost.
+ *
  * Once a completion has moved an order and committed, OrderStatusChanged
  * is dispatched: pending to paid, or pending to refunded when the payment
  * lost the race for the last of an item. The refunds it issues, for a lost
@@ -93,10 +98,13 @@ final readonly class CompletionService
     }
 
     /**
+     * Returns whether the order's voucher was lost to other orders.
+     *
      * @param list<PurchaseItem> $items
      *
      * @throws ItemUnavailableException When an item could not be claimed.
      * @throws InvalidTransitionException
+     * @throws OrderNotFoundException
      * @throws DbModelException
      */
     private function claimAndMarkPaid(
@@ -104,17 +112,20 @@ final readonly class CompletionService
         CheckoutSession $session,
         array $items,
         DateTimeImmutable $now,
-    ): void {
+    ): bool {
         $lost = $this->inventory->claim($items, $now);
         if ([] !== $lost) {
             throw ItemUnavailableException::forTitles($lost);
         }
 
+        $voucherLost                  = $this->inventory->redeemVoucher($order, $now);
         $order->stripePaymentIntentId = $session->paymentIntentId;
         $order->status                = $order->status->transitionTo(OrderStatus::Paid);
         $order->paidAt                = $now;
         $order->updated               = $now;
         $this->store->save($order);
+
+        return $voucherLost;
     }
 
     /**
@@ -137,15 +148,14 @@ final readonly class CompletionService
         $now   = $this->store->now();
 
         try {
-            $this->store->transactional(
+            $voucherLost = $this->store->transactional(
                 /**
                  * @throws ItemUnavailableException When an item could not be claimed; rolls the claims back.
                  * @throws InvalidTransitionException
+                 * @throws OrderNotFoundException
                  * @throws DbModelException
                  */
-                function () use ($order, $session, $items, $now): void {
-                    $this->claimAndMarkPaid($order, $session, $items, $now);
-                },
+                fn(): bool => $this->claimAndMarkPaid($order, $session, $items, $now),
             );
         } catch (ItemUnavailableException $e) {
             return $this->settleLostClaim($order, $session, $e->getTitles(), $now);
@@ -154,7 +164,7 @@ final readonly class CompletionService
         $this->inventory->refresh($items);
         $this->dispatchMoved($order, OrderStatus::Pending, $now);
 
-        return new CompletionResult($order, CompletionOutcome::Completed);
+        return new CompletionResult($order, CompletionOutcome::Completed, voucherLost: $voucherLost);
     }
 
     /**

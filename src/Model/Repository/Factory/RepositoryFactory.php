@@ -26,6 +26,7 @@ use Contenir\Commerce\Model\Repository\ShippingClassRepository;
 use Contenir\Commerce\Model\Repository\ShippingRateRepository;
 use Contenir\Commerce\Model\Repository\ShippingZoneCountryRepository;
 use Contenir\Commerce\Model\Repository\ShippingZoneRepository;
+use Contenir\Commerce\Model\Repository\VoucherRepository;
 use Contenir\Db\Model\EntityManager;
 use Contenir\Db\Model\Exception\ExceptionInterface as DbModelException;
 use Contenir\Db\Model\Repository;
@@ -40,13 +41,14 @@ use Psr\Container\ContainerInterface;
  * class configured under "contenir_commerce": "item_entity",
  * "item_variant_entity", "order_entity", "order_item_entity" and
  * "email_log_entity"; without a key, the package's default entity. The
- * four shipping repositories always hydrate the package's shipping
- * entities.
+ * four shipping repositories and the voucher repository always hydrate the
+ * package's own entities.
  *
- * ItemVariantRepository and OrderRepository also get the database adapter
- * the EntityManager runs on (the service named by "contenir_db_model.adapter",
- * AdapterInterface by default), for their atomic claims, and
- * ItemVariantRepository contenir-db-model's TypeRegistry.
+ * ItemVariantRepository, OrderRepository and VoucherRepository also get the
+ * database adapter the EntityManager runs on (the service named by
+ * "contenir_db_model.adapter", AdapterInterface by default), for their
+ * atomic claims and redemption, and ItemVariantRepository and
+ * VoucherRepository contenir-db-model's TypeRegistry.
  *
  * @api
  */
@@ -121,6 +123,11 @@ final class RepositoryFactory
             ShippingZoneCountryRepository::class => new ShippingZoneCountryRepository($em),
             ShippingClassRepository::class       => new ShippingClassRepository($em),
             ShippingRateRepository::class        => new ShippingRateRepository($em),
+            VoucherRepository::class             => new VoucherRepository(
+                $em,
+                $this->adapter($container),
+                ServiceLocator::get($container, TypeRegistry::class),
+            ),
             default                              => throw ConfigurationException::unknownRepository($requestedName),
         };
     }

@@ -7,8 +7,10 @@ namespace Contenir\Commerce\Tests\Unit\Order;
 use Contenir\Commerce\Exception\InvalidArgumentException;
 use Contenir\Commerce\Model\Entity\OrderEntity;
 use Contenir\Commerce\Money\Money;
+use Contenir\Commerce\Money\TaxRate;
 use Contenir\Commerce\Order\CompletionOutcome;
 use Contenir\Commerce\Order\CompletionResult;
+use Contenir\Commerce\Order\OrderTotals;
 use Contenir\Commerce\Order\PurchaseItem;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
@@ -32,12 +34,11 @@ final class ValueObjectsTest extends TestCase
     }
 
     #[Test]
-    public function aCompletionResultHasNoLostTitlesByDefault(): void
+    public function aCompletionResultHasNoLostTitlesAndNoLostVoucherByDefault(): void
     {
-        static::assertSame(
-            [],
-            (new CompletionResult(new OrderEntity(), CompletionOutcome::Completed))->unavailableTitles,
-        );
+        $result = new CompletionResult(new OrderEntity(), CompletionOutcome::Completed);
+
+        static::assertSame([[], false], [$result->unavailableTitles, $result->voucherLost]);
     }
 
     #[Test]
@@ -62,5 +63,13 @@ final class ValueObjectsTest extends TestCase
     public function aPurchaseItemTotalsItsQuantity(): void
     {
         static::assertSame(10_500, (new PurchaseItem(1, 'Tote bag', Money::fromCents(3_500), 3))->getTotal()->amount);
+    }
+
+    #[Test]
+    public function orderTotalsTakeNothingOffAndHaveNoVoucherByDefault(): void
+    {
+        $totals = new OrderTotals(Money::zero(), Money::zero(), Money::zero(), Money::zero(), TaxRate::gst());
+
+        static::assertSame([0, null], [$totals->discount->amount, $totals->voucher]);
     }
 }

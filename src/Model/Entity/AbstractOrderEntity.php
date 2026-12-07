@@ -88,6 +88,31 @@ abstract class AbstractOrderEntity
     public int $shippingCharge = 0;
 
     /**
+     * The tax-inclusive discount off the items in cents, already taken off the total; never off the shipping.
+     */
+    #[Column]
+    public int $discount = 0;
+
+    /**
+     * The voucher that gave the discount; null without one, or once the voucher is deleted.
+     */
+    #[Column('voucher_id')]
+    public ?int $voucherId = null;
+
+    /**
+     * The voucher's code as the order used it, kept when the voucher changes or is deleted.
+     */
+    #[Column('voucher_code')]
+    public ?string $voucherCode = null;
+
+    /**
+     * When the order's payment used up one use of its voucher; null until then, and for a payment that found the
+     * voucher used up by other orders first.
+     */
+    #[Column('voucher_redeemed_at')]
+    public ?DateTimeImmutable $voucherRedeemedAt = null;
+
+    /**
      * The tax included in the total, in cents, at the order's tax rate.
      */
     #[Column('gst_amount')]
@@ -180,6 +205,14 @@ abstract class AbstractOrderEntity
     public function getDeliveryAddress(): ?DeliveryAddress
     {
         return null === $this->deliveryCountry ? null : $this->deliveryAddressTo($this->deliveryCountry);
+    }
+
+    /**
+     * @throws InvalidArgumentException When the stored amount is negative.
+     */
+    public function getDiscount(): Money
+    {
+        return Money::fromCents($this->discount);
     }
 
     /**

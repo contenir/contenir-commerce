@@ -116,6 +116,38 @@ final class ConcurrentCompletionTest extends TestCase
     }
 
     #[Test]
+    public function aSecondCompletionOfTheSameOrderDoesNotUseItsVoucherAgain(): void
+    {
+        $this->holder->exec('UPDATE item_variant SET stock = NULL WHERE item_variant_id = 1');
+        $this->holder->exec(
+            "INSERT INTO commerce_voucher (code, discount_value, times_used) VALUES ('SPRING', 500, 5)",
+        );
+        $order = $this->first->checkout->createPendingOrder(
+            [CommerceFactory::purchaseItem(1)],
+            CommerceFactory::customer(),
+            voucherCode: 'SPRING',
+        );
+        $this->first->checkout->beginCheckout($order, 'https://example.test/thanks', 'https://example.test/cart');
+        $this->gateway->completeSession('cs_fake_1', 'pi_once');
+        $webhook = null;
+        $this->gateway->beforeNextRetrieval(function () use (&$webhook): void {
+            $webhook = $this->first->completion->completeFromCheckoutSession('cs_fake_1');
+        });
+
+        $thankYouPage = $this->second->completion->completeFromCheckoutSession('cs_fake_1');
+
+        static::assertSame(
+            [false, false, 6, '2026-08-20 10:00:00'],
+            [
+                $webhook instanceof CompletionResult ? $webhook->voucherLost : null,
+                $thankYouPage->voucherLost,
+                $this->holder->query('SELECT times_used FROM commerce_voucher')->fetchColumn(),
+                $this->holder->query('SELECT voucher_redeemed_at FROM commerce_order')->fetchColumn(),
+            ],
+        );
+    }
+
+    #[Test]
     public function twoBuyersPayingForAnEditionAtOnceBothGetAUnitWhileStockLasts(): void
     {
         $this->holder->exec('UPDATE item_variant SET stock = 2 WHERE item_variant_id = 1');

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Contenir\Commerce\Cart;
 
+use Contenir\Commerce\Discount\VoucherProblem;
 use Contenir\Commerce\Exception\InvalidArgumentException;
 use Contenir\Commerce\Order\OrderTotals;
 use Contenir\Commerce\Order\PurchaseItem;
@@ -25,12 +26,16 @@ final readonly class PricedCart
      * @param Cart             $cart   The cart without the lines whose variant or item is gone; the same
      *                                 instance as the one priced when nothing is gone.
      * @param list<PricedLine> $lines
-     * @param OrderTotals      $totals The totals of the lines that can be bought.
+     * @param OrderTotals      $totals The totals of the lines that can be bought, with the voucher's discount when it
+     *                                 could be applied.
+     * @param VoucherProblem|null $voucherProblem Why the voucher code given could not be applied; null when it was, or
+     *                                 when there was none.
      */
     public function __construct(
         public Cart $cart,
         public array $lines,
         public OrderTotals $totals,
+        public ?VoucherProblem $voucherProblem = null,
     ) {}
 
     /**

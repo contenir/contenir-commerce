@@ -24,6 +24,9 @@ The commerce domain for [Contenir](https://github.com/contenir) sites, built on
   replaceable `ShippingRateInterface`; the standard rate table prices zones (sets of countries) by shipping class,
   charging the highest first-item price once and every other unit its each-additional price, and reports a cart it
   cannot ship rather than pricing it at $0;
+- **vouchers**: codes kept in the CMS taking a fixed amount or a percentage off the items (never the shipping), with
+  an optional minimum spend, start and end, and use limit; one per order, priced into the cart and the order alike, and
+  used up only when the payment completes, safely under concurrency;
 - **tax** chosen per order by a replaceable `TaxRuleInterface`, one rate for the items and the shipping, recorded on
   the order with the tax it gives; the standard rule charges the configured rate on delivery in the home country and
   none on an export, at the same price;
@@ -108,6 +111,10 @@ $shipped = $orders->createPendingOrder(
 );
 $shipped->getShippingCharge(); // Money
 
+// A voucher code: its discount comes off the items, and the code is used up when the payment completes.
+$discounted = $orders->createPendingOrder($items, $customer, $address, 'WINTER10');
+$discounted->getDiscount();   // Money
+
 // In the CMS: cancelling a pending order also expires its Stripe session; cancelling a paid one refunds it.
 $orders->cancelOrder($order);
 
@@ -173,17 +180,19 @@ for columns of your own, [docs/entities.md](docs/entities.md).
 | `Shipping\RateTableShipping`, `Shipping\CombinedParcel`, `Shipping\RatedUnits` | The standard rate table and its charging rule |
 | `Money\Money`, `Money\TaxRate` | Tax-inclusive amounts in integer cents, and tax rates in parts per million |
 | `Tax\TaxRuleInterface`, `Tax\HomeCountryTaxRule` | The tax rate of an order, from its delivery address |
+| `Discount\VoucherRules`, `Discount\VoucherDiscountType`, `Discount\VoucherProblem`, `Discount\VoucherRedemption` | What a voucher takes off and when it may be used, why it cannot, and what redeeming it did |
 | `Config\CommerceSettings` | The reference prefix, currency, tax rate and tax label |
 | `Item\ItemStatus` | Whether an item is listed for sale, and its label |
 | `Model\Entity\Abstract*Entity`, `Model\Entity\*Entity` | Attribute-mapped rows (item, item variant, order, order item, email log): abstract bases and their final defaults |
 | `Model\Entity\Shipping*Entity` | The rate table's zones, zone countries, classes and rates |
-| `Model\Repository\*Repository` | Typed finders for each entity; `ItemVariantRepository::claim()` |
+| `Model\Entity\VoucherEntity` | A voucher code and its rules |
+| `Model\Repository\*Repository` | Typed finders for each entity; `ItemVariantRepository::claim()`, `VoucherRepository::redeemFor()` |
 | `Payment\PaymentGatewayInterface` | The payment provider: checkout sessions, their expiry, and refunds |
 | `Order\DirectChargeService` | Pays a pending order by charging a card directly |
 | `Payment\DirectChargeGatewayInterface`, `Payment\UnconfiguredDirectChargeGateway` | A provider that charges a card the site took, and the stand-in without one |
 | `Payment\CardDetails`, `Payment\DirectChargeRequest`, `Payment\DirectCharge` | Direct-charge values; `CardDetails` is never serialised and dumps only its last four digits |
 | `Payment\StripeGateway`, `Payment\UnconfiguredGateway` | The shipped gateways |
-| `Payment\CheckoutRequest`, `Payment\CheckoutLineItem`, `Payment\CheckoutSession`, `Payment\RefundResult` | Gateway values |
+| `Payment\CheckoutRequest`, `Payment\CheckoutLineItem`, `Payment\CheckoutDiscount`, `Payment\CheckoutSession`, `Payment\RefundResult` | Gateway values |
 | `Exception\*` | Every exception implements `Exception\ExceptionInterface` |
 | `ConfigProvider`, `Module`, `Cart\Factory\*`, `Order\Factory\*`, `Payment\Factory\*`, `Shipping\Factory\*`, `Tax\Factory\*`, `Config\Factory\*`, `Model\Repository\Factory\*` | Container wiring |
 
@@ -198,6 +207,7 @@ The [docs](docs/) folder covers each area:
 - [Money and tax](docs/money.md)
 - [Payments and Stripe](docs/payments.md)
 - [Shipping](docs/shipping.md)
+- [Vouchers and discounts](docs/vouchers.md)
 - [Items and variants](docs/items.md)
 - [The email log](docs/email-log.md)
 - [Configuration and container](docs/configuration.md)

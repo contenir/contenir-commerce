@@ -12,6 +12,7 @@ use Contenir\Commerce\Exception\OverflowException;
 use Contenir\Commerce\Exception\PaymentFailedException;
 use Contenir\Commerce\Exception\PurchaseItemMismatchException;
 use Contenir\Commerce\Exception\UnshippableException;
+use Contenir\Commerce\Exception\VoucherRejectedException;
 use Contenir\Commerce\Model\Entity\AbstractOrderEntity;
 use Contenir\Commerce\Money\Money;
 use Contenir\Commerce\Payment\CheckoutSession;
@@ -88,6 +89,7 @@ final readonly class OrderManager
      * @throws ItemUnavailableException When an item has sold out or been unlisted since it was carted.
      * @throws PurchaseItemMismatchException When an item's price, title or label differs from the stored one.
      * @throws UnshippableException When an item cannot be shipped to the delivery address.
+     * @throws VoucherRejectedException When the voucher code cannot be used for the items.
      * @throws InvalidArgumentException When there are no items or a variant appears twice.
      * @throws OverflowException When the total exceeds the integer range of cents.
      * @throws DbModelException
@@ -97,8 +99,9 @@ final readonly class OrderManager
         array $items,
         CustomerDetails $customer,
         ?DeliveryAddress $deliveryAddress = null,
+        ?string $voucherCode = null,
     ): AbstractOrderEntity {
-        return $this->checkout->createPendingOrder($items, $customer, $deliveryAddress);
+        return $this->checkout->createPendingOrder($items, $customer, $deliveryAddress, $voucherCode);
     }
 
     /**
