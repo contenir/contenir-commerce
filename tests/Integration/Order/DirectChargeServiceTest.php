@@ -277,6 +277,19 @@ final class DirectChargeServiceTest extends TestCase
     }
 
     #[Test]
+    public function aDirectlyChargedOrderKeepsTheBuyersBillingAddressAndNewsletterOptIn(): void
+    {
+        $order = $this->checkout->createPendingOrder($this->items(), CommerceFactory::billedCustomer());
+
+        $this->charging->chargeOrder($order, $this->card(), 'attempt-1');
+
+        static::assertSame(
+            ['status' => 'paid', 'billing_name' => 'Accounts', 'billing_country' => 'AU', 'newsletter_opt_in' => 1],
+            $this->orderRow(['status', 'billing_name', 'billing_country', 'newsletter_opt_in']),
+        );
+    }
+
+    #[Test]
     public function anApprovedChargeUsesTheOrdersVoucherAndChargesTheDiscountedTotal(): void
     {
         $this->insert('commerce_voucher', ['code' => 'WINTER', 'discount_value' => 2_000, 'usage_limit' => 1]);

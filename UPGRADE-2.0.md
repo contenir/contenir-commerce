@@ -6,8 +6,8 @@ and the `v0.*` tags under the old name, `contenir/commerce`.
 From 0.2 to 2.0.0-RC2 the database tables and columns are unchanged. 2.0.0-RC3 replaces the gallery's artworks with
 items and variants, and renames the order tables, and after RC3 `commerce_order` gains `refunded_amount`, `carrier`,
 `tracking_number`, `dispatched_at`, `delivered_at`, the delivery address, the shipping charge, the tax rate,
-`direct_charge_id` and the voucher columns, `item_variant` gains its shipping class, and the rate table's four tables
-and `commerce_voucher` are new: see below.
+`direct_charge_id`, the voucher columns, the billing address and `newsletter_opt_in`, `item_variant` gains its shipping
+class, and the rate table's four tables and `commerce_voucher` are new: see below.
 
 ## After 2.0.0-RC3
 
@@ -264,6 +264,35 @@ Orders can take a voucher's discount off their items. See [docs/vouchers.md](doc
   order's total. `StripeGateway` sends it as a one-off amount-off coupon.
 - **Completion.** `CompletionResult` gains `voucherLost`, true when a completed order's voucher had been used up by
   other paid orders first; the payment still completes, with its discount.
+
+### Billing address and newsletter opt-in
+
+New: `CustomerDetails` takes two optional arguments after `notes`: a `BillingAddress` (the shape of a
+`DeliveryAddress`: name, two lines, suburb, state, postcode and two-letter country), for a buyer who pays from another
+address, and `newsletterOptIn` (false by default). `createPendingOrder()` records both on the order, with or without a
+voucher, so hosted checkout, direct charges and the cart all keep them. Sites that pass neither change nothing in their
+code, but:
+
+- **Database.** The order entity maps the new columns, so add them before deploying, even if the site never asks for
+  a billing address (MySQL):
+
+  ```sql
+  ALTER TABLE commerce_order
+      ADD billing_name varchar(255) DEFAULT NULL AFTER delivery_country,
+      ADD billing_address_1 varchar(255) DEFAULT NULL AFTER billing_name,
+      ADD billing_address_2 varchar(255) DEFAULT NULL AFTER billing_address_1,
+      ADD billing_suburb varchar(255) DEFAULT NULL AFTER billing_address_2,
+      ADD billing_state varchar(255) DEFAULT NULL AFTER billing_suburb,
+      ADD billing_postcode varchar(32) DEFAULT NULL AFTER billing_state,
+      ADD billing_country char(2) DEFAULT NULL AFTER billing_postcode,
+      ADD newsletter_opt_in tinyint(1) NOT NULL DEFAULT 0 AFTER billing_country;
+  ```
+
+- **Sites that mapped these columns themselves.** A site entity extending `AbstractOrderEntity` that declares any of
+  `$billingName`, `$billingAddress1`, `$billingAddress2`, `$billingSuburb`, `$billingState`, `$billingPostcode`,
+  `$billingCountry` or `$newsletterOptIn` drops its own declaration; the columns keep their names. Rows that stored an
+  empty string for "same as the delivery address" should be set to `NULL` (`UPDATE commerce_order SET billing_country =
+  NULL WHERE billing_country = ''`), since `getBillingAddress()` reads a null billing country as no billing address.
 
 ## From 2.0.0-RC2 to 2.0.0-RC3
 

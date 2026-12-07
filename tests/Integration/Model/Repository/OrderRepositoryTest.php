@@ -9,6 +9,7 @@ use Contenir\Commerce\Model\Entity\OrderEntity;
 use Contenir\Commerce\Model\Entity\OrderItemEntity;
 use Contenir\Commerce\Model\Repository\OrderRepository;
 use Contenir\Commerce\Order\OrderStatus;
+use Contenir\Commerce\Tests\TestAsset\Factory\CommerceFactory;
 use Contenir\Commerce\Tests\Trait\SqliteDatabaseTrait;
 use DateTimeImmutable;
 use Override;
@@ -190,6 +191,30 @@ final class OrderRepositoryTest extends TestCase
                 $order?->created,
                 $order?->updated,
             ],
+        );
+    }
+
+    #[Test]
+    public function mapsTheBillingAddressAndNewsletterOptIn(): void
+    {
+        $this->insert('commerce_order', [
+            'order_id'          => 9,
+            'order_ref'         => 'LR-2026-0009',
+            'billing_name'      => 'Accounts',
+            'billing_address_1' => '2 Example Road',
+            'billing_address_2' => 'Level 3',
+            'billing_suburb'    => 'Carlton',
+            'billing_state'     => 'VIC',
+            'billing_postcode'  => '3053',
+            'billing_country'   => 'AU',
+            'newsletter_opt_in' => 1,
+        ]);
+
+        $order = $this->repository->find(9);
+
+        static::assertEquals(
+            [CommerceFactory::billingAddress(), true, false],
+            [$order?->getBillingAddress(), $order?->newsletterOptIn, $this->repository->find(1)?->newsletterOptIn],
         );
     }
 

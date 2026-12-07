@@ -8,6 +8,7 @@ use Contenir\Commerce\Exception\InvalidArgumentException;
 use Contenir\Commerce\Exception\OrderNotFoundException;
 use Contenir\Commerce\Money\Money;
 use Contenir\Commerce\Money\TaxRate;
+use Contenir\Commerce\Order\BillingAddress;
 use Contenir\Commerce\Order\DeliveryAddress;
 use Contenir\Commerce\Order\OrderStatus;
 use Contenir\Db\Model\Collection;
@@ -29,6 +30,7 @@ use DateTimeImmutable;
  * @consistent-constructor Entities are created with no constructor arguments.
  *
  * @mago-expect lint:too-many-properties One property per column of the commerce_order table.
+ * @mago-expect lint:too-many-methods An accessor for each money column and each address.
  */
 abstract class AbstractOrderEntity
 {
@@ -71,6 +73,36 @@ abstract class AbstractOrderEntity
      */
     #[Column('delivery_country')]
     public ?string $deliveryCountry = null;
+
+    #[Column('billing_name')]
+    public ?string $billingName = null;
+
+    #[Column('billing_address_1')]
+    public ?string $billingAddress1 = null;
+
+    #[Column('billing_address_2')]
+    public ?string $billingAddress2 = null;
+
+    #[Column('billing_suburb')]
+    public ?string $billingSuburb = null;
+
+    #[Column('billing_state')]
+    public ?string $billingState = null;
+
+    #[Column('billing_postcode')]
+    public ?string $billingPostcode = null;
+
+    /**
+     * The billing address's two-letter country code; null when the buyer gave no billing address.
+     */
+    #[Column('billing_country')]
+    public ?string $billingCountry = null;
+
+    /**
+     * Whether the buyer asked for the shop's newsletter at checkout.
+     */
+    #[Column('newsletter_opt_in')]
+    public bool $newsletterOptIn = false;
 
     #[Column]
     public OrderStatus $status = OrderStatus::Pending;
@@ -197,6 +229,17 @@ abstract class AbstractOrderEntity
     public Collection $items;
 
     /**
+     * The billing address, or null when the buyer gave none (no billing
+     * country), as when it is the delivery address.
+     *
+     * @throws InvalidArgumentException When the stored address is incomplete or its country malformed.
+     */
+    public function getBillingAddress(): ?BillingAddress
+    {
+        return null === $this->billingCountry ? null : $this->billingAddressTo($this->billingCountry);
+    }
+
+    /**
      * The delivery address, or null for an order that is not shipped (no
      * delivery country).
      *
@@ -264,6 +307,20 @@ abstract class AbstractOrderEntity
     }
 
     /**
+     * Copies the address into the billing columns.
+     */
+    public function setBillingAddress(BillingAddress $address): void
+    {
+        $this->billingName     = $address->name;
+        $this->billingAddress1 = $address->addressLine1;
+        $this->billingAddress2 = $address->addressLine2;
+        $this->billingSuburb   = $address->suburb;
+        $this->billingState    = $address->state;
+        $this->billingPostcode = $address->postcode;
+        $this->billingCountry  = $address->country;
+    }
+
+    /**
      * Copies the address into the delivery columns. The shipping charge is
      * not recalculated.
      */
@@ -276,6 +333,22 @@ abstract class AbstractOrderEntity
         $this->deliveryState    = $address->state;
         $this->deliveryPostcode = $address->postcode;
         $this->deliveryCountry  = $address->country;
+    }
+
+    /**
+     * @throws InvalidArgumentException When the stored address is incomplete or its country malformed.
+     */
+    private function billingAddressTo(string $country): BillingAddress
+    {
+        return new BillingAddress(
+            (string) $this->billingName,
+            (string) $this->billingAddress1,
+            $this->billingAddress2,
+            (string) $this->billingSuburb,
+            $this->billingState,
+            $this->billingPostcode,
+            $country,
+        );
     }
 
     /**

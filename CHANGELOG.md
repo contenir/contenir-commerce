@@ -7,7 +7,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased] - 2026-10-19
 
 Partial refunds; shipping statuses, dispatch details, status and refund events; shipping; the cart; a per-order tax
-rate; and vouchers. See "After
+rate; vouchers; and the billing address and newsletter opt-in. See "After
 2.0.0-RC3" in [UPGRADE-2.0.md](UPGRADE-2.0.md).
 
 ### Added
@@ -114,6 +114,13 @@ rate; and vouchers. See "After
   `CompletionResult::$voucherLost`.
 - `CheckoutRequest::$discount` (`Payment\CheckoutDiscount`): `beginCheckout()` sends an order's discount, and
   `StripeGateway` takes it off the line items with a one-off amount-off coupon.
+- A billing address and a newsletter opt-in on orders ([docs/orders.md](docs/orders.md#billing-address-and-newsletter-opt-in)):
+  `Order\BillingAddress` (the shape of `DeliveryAddress`), and two optional `CustomerDetails` arguments,
+  `?BillingAddress $billingAddress = null` and `bool $newsletterOptIn = false`, which `createPendingOrder()` records on
+  the order, with or without a voucher. `AbstractOrderEntity` gains `$billingName`, `$billingAddress1`,
+  `$billingAddress2`, `$billingSuburb`, `$billingState`, `$billingPostcode`, `$billingCountry`, `$newsletterOptIn`,
+  `getBillingAddress()` and `setBillingAddress()`. **The `commerce_order` table needs the new columns** (MySQL, in
+  [UPGRADE-2.0.md](UPGRADE-2.0.md#billing-address-and-newsletter-opt-in)).
 
 ### Fixed
 

@@ -105,6 +105,41 @@ for the items and the address, after the items are checked, and records the firs
 `UnshippableException` (naming the items) and writes nothing. Without an address the order is not shipped: no
 delivery columns and no charge. See [shipping](shipping.md).
 
+## Billing address and newsletter opt-in
+
+The buyer's `CustomerDetails` may carry a `BillingAddress`, for a buyer who pays from an address other than the one
+the order is sent to, and a newsletter opt-in. `createPendingOrder()` records both on the order: the address in the
+`billing_*` columns and the opt-in in `newsletter_opt_in`. Neither changes the price, and the package sends no
+newsletter: a site reads `newsletterOptIn` from the paid order to add the buyer to its list.
+
+```php
+use Contenir\Commerce\Order\BillingAddress;
+use Contenir\Commerce\Order\CustomerDetails;
+
+$customer = new CustomerDetails(
+    'Avery Buyer',
+    'avery@example.test',
+    billingAddress: new BillingAddress('Accounts', '2 Example Road', 'Level 3', 'Carlton', 'VIC', '3053', 'AU'),
+    newsletterOptIn: true,
+);
+
+$order->getBillingAddress(); // the BillingAddress, or null when the buyer gave none
+$order->newsletterOptIn;     // bool
+```
+
+A `BillingAddress` is checked as a `DeliveryAddress` is: a name, a first line and a suburb are required, the country is
+two letters and stored in upper case, and an empty second line, state or postcode is stored as null.
+`getBillingAddress()` returns null while `billingCountry` is null; `setBillingAddress()` copies an address into the
+columns, for staff correcting one.
+
+| Property | Column | Type |
+| --- | --- | --- |
+| `billingName` | `billing_name` | `?string` |
+| `billingAddress1`, `billingAddress2` | `billing_address_1`, `billing_address_2` | `?string` |
+| `billingSuburb`, `billingState`, `billingPostcode` | `billing_suburb`, `billing_state`, `billing_postcode` | `?string` |
+| `billingCountry` | `billing_country` | `?string`, two letters; null when the buyer gave no billing address |
+| `newsletterOptIn` | `newsletter_opt_in` | `bool`, false by default |
+
 ## Completing a checkout
 
 `completeFromCheckoutSession()` is safe to call from both the webhook and the thank-you page, any number of times,
