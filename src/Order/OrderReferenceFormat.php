@@ -34,7 +34,7 @@ enum OrderReferenceFormat: string
     {
         return match ($this) {
             self::PrefixYearId => sprintf('%s-PENDING', $prefix),
-            self::PaddedId     => 'PENDING',
+            self::PaddedId => 'PENDING',
         };
     }
 
@@ -42,7 +42,7 @@ enum OrderReferenceFormat: string
     {
         return match ($this) {
             self::PrefixYearId => sprintf('%s-%s-%04d', $prefix, $created->format('Y'), $orderId),
-            self::PaddedId     => sprintf('%08d', $orderId),
+            self::PaddedId => sprintf('%08d', $orderId),
         };
     }
 }
