@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Contenir\Commerce\Order;
 
 use Contenir\Commerce\Event\NullEventDispatcher;
+use Contenir\Commerce\Exception\ConfigurationException;
 use Contenir\Commerce\Exception\InvalidTransitionException;
 use Contenir\Commerce\Exception\ItemUnavailableException;
 use Contenir\Commerce\Exception\OrderNotFoundException;
@@ -65,6 +66,7 @@ final readonly class CompletionService
      *
      * @throws OrderNotFoundException When no order has this checkout session.
      * @throws PaymentFailedException
+     * @throws ConfigurationException When the order repository has no adapter.
      * @throws DbModelException
      * @throws Throwable Database and payment errors, after rolling back.
      */
