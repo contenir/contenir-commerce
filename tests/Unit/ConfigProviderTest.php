@@ -26,8 +26,10 @@ use Contenir\Commerce\Model\Repository\ShippingZoneCountryRepository;
 use Contenir\Commerce\Model\Repository\ShippingZoneRepository;
 use Contenir\Commerce\Order\CheckoutService;
 use Contenir\Commerce\Order\CompletionService;
+use Contenir\Commerce\Order\DirectChargeService;
 use Contenir\Commerce\Order\Factory\CheckoutServiceFactory;
 use Contenir\Commerce\Order\Factory\CompletionServiceFactory;
+use Contenir\Commerce\Order\Factory\DirectChargeServiceFactory;
 use Contenir\Commerce\Order\Factory\FulfilmentServiceFactory;
 use Contenir\Commerce\Order\Factory\ItemInventoryFactory;
 use Contenir\Commerce\Order\Factory\OrderManagerFactory;
@@ -83,6 +85,7 @@ final class ConfigProviderTest extends TestCase
                     ShippingRateRepository::class        => RepositoryFactory::class,
                     CheckoutService::class               => CheckoutServiceFactory::class,
                     CompletionService::class             => CompletionServiceFactory::class,
+                    DirectChargeService::class           => DirectChargeServiceFactory::class,
                     FulfilmentService::class             => FulfilmentServiceFactory::class,
                     OrderManager::class                  => OrderManagerFactory::class,
                     OrderStore::class                    => OrderStoreFactory::class,

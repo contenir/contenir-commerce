@@ -104,6 +104,13 @@ abstract class AbstractOrderEntity
     #[Column('stripe_payment_intent_id')]
     public ?string $stripePaymentIntentId = null;
 
+    /**
+     * The direct-charge gateway's id for the charge that paid the order;
+     * null for an order paid through hosted checkout, or not paid.
+     */
+    #[Column('direct_charge_id')]
+    public ?string $directChargeId = null;
+
     #[Column('customer_notes')]
     public ?string $customerNotes = null;
 

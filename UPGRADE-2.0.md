@@ -5,7 +5,7 @@ and the `v0.*` tags under the old name, `contenir/commerce`.
 
 From 0.2 to 2.0.0-RC2 the database tables and columns are unchanged. 2.0.0-RC3 replaces the gallery's artworks with
 items and variants, and renames the order tables, and after RC3 `commerce_order` gains `refunded_amount`, `carrier`,
-`tracking_number`, `dispatched_at`, `delivered_at`, the delivery address and the shipping charge, `item_variant` gains its
+`tracking_number`, `dispatched_at`, `delivered_at`, the delivery address, the shipping charge and `direct_charge_id`, `item_variant` gains its
 shipping class, and the rate table's four tables are new: see below.
 
 ## After 2.0.0-RC3
@@ -194,6 +194,22 @@ without an address behave as before. See [docs/shipping.md](docs/shipping.md).
   shipping option.
 - **Your own shipping rules.** Register a factory for `Contenir\Commerce\Shipping\ShippingRateInterface` returning your
   implementation; it must throw `UnshippableException` rather than price an item it cannot ship at $0.
+
+### Direct charges
+
+New: `Order\DirectChargeService` pays an order by charging a card the site took, through a
+`Payment\DirectChargeGatewayInterface` the site registers (see [docs/payments.md](docs/payments.md#charging-a-card-directly)).
+Sites on Stripe's hosted checkout change nothing in their code, but:
+
+- **Database.** The order entity maps a new nullable column, so add it before deploying, even if the site never
+  charges directly (MySQL):
+
+  ```sql
+  ALTER TABLE commerce_order ADD direct_charge_id varchar(255) DEFAULT NULL AFTER stripe_payment_intent_id;
+  ```
+
+- **Constructing `OrderRepository` yourself.** It takes the database adapter the `EntityManager` runs on as an
+  optional third argument, which `DirectChargeService` needs; `RepositoryFactory` passes it.
 
 ## From 2.0.0-RC2 to 2.0.0-RC3
 

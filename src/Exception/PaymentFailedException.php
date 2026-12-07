@@ -17,6 +17,11 @@ use function sprintf;
  */
 final class PaymentFailedException extends RuntimeException implements ExceptionInterface
 {
+    public static function directChargeNotConfigured(): self
+    {
+        return new self('No direct-charge gateway is configured: register a DirectChargeGatewayInterface service');
+    }
+
     public static function fromProvider(string $operation, Throwable $previous): self
     {
         return new self(sprintf('Unable to %s', $operation), 0, $previous);

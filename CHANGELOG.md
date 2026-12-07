@@ -19,6 +19,19 @@ Partial refunds; shipping statuses, dispatch details, status and refund events; 
   tax); and `Cart\CartCheckout`, which creates the pending order for a cart. There is no discount yet.
 - `Order\OrderPricing` and `Order\OrderTotals`: what a set of purchase items costs (items, shipping, total, tax). Both
   `CartPricer` and `CheckoutService::createPendingOrder()` use it, so an order records the figures its cart showed.
+- Direct charges, beside hosted checkout ([docs/payments.md](docs/payments.md#charging-a-card-directly)):
+  `Payment\DirectChargeGatewayInterface` (a site's own provider that charges a card typed on the site's page), with
+  `DirectChargeRequest`, `DirectCharge`, `CardDetails` (never serialised, dumped with its last four digits only) and
+  `UnconfiguredDirectChargeGateway`; `Order\DirectChargeService::chargeOrder()`, which claims the order and its
+  stock, charges the card and marks the order paid in one transaction (a decline throws
+  `Exception\PaymentDeclinedException` and leaves the order payable); `AbstractOrderEntity::$directChargeId`
+  (`direct_charge_id`), through which refunds and cancellations of a directly charged order go to the direct-charge
+  gateway; `OrderRepository::claimForCharge()`; and `Exception\SensitiveDataException`. **The `commerce_order` table
+  needs the new column** (MySQL):
+
+  ```sql
+  ALTER TABLE commerce_order ADD direct_charge_id varchar(255) DEFAULT NULL AFTER stripe_payment_intent_id;
+  ```
 
 - `OrderStatus::Processing`, `Dispatched` and `Delivered` (`processing`, `dispatched`, `delivered`), labelled
   "Processing", "Dispatched" and "Delivered". `paid` may move to `processing` or `dispatched`, `processing` to

@@ -13,6 +13,7 @@ use Contenir\Commerce\Clock\SystemClock;
 use Contenir\Commerce\Config\CommerceSettings;
 use Contenir\Commerce\ConfigProvider;
 use Contenir\Commerce\Exception\CartLineRejectedException;
+use Contenir\Commerce\Exception\PaymentFailedException;
 use Contenir\Commerce\Model\Repository\EmailLogRepository;
 use Contenir\Commerce\Model\Repository\ItemRepository;
 use Contenir\Commerce\Model\Repository\ItemVariantRepository;
@@ -28,6 +29,7 @@ use Contenir\Commerce\Order\CheckoutService;
 use Contenir\Commerce\Order\CompletionOutcome;
 use Contenir\Commerce\Order\CompletionService;
 use Contenir\Commerce\Order\CustomerDetails;
+use Contenir\Commerce\Order\DirectChargeService;
 use Contenir\Commerce\Order\Event\OrderStatusChanged;
 use Contenir\Commerce\Order\FulfilmentService;
 use Contenir\Commerce\Order\ItemInventory;
@@ -35,6 +37,8 @@ use Contenir\Commerce\Order\OrderManager;
 use Contenir\Commerce\Order\OrderPricing;
 use Contenir\Commerce\Order\OrderStatus;
 use Contenir\Commerce\Order\PurchaseItem;
+use Contenir\Commerce\Payment\CardDetails;
+use Contenir\Commerce\Payment\DirectChargeGatewayInterface;
 use Contenir\Commerce\Payment\PaymentGatewayInterface;
 use Contenir\Commerce\Payment\StripeGateway;
 use Contenir\Commerce\Payment\UnconfiguredGateway;
@@ -42,6 +46,7 @@ use Contenir\Commerce\Shipping\RateTableShipping;
 use Contenir\Commerce\Shipping\ShippingRateInterface;
 use Contenir\Commerce\Tests\TestAsset\Event\RecordingEventDispatcher;
 use Contenir\Commerce\Tests\TestAsset\Factory\CommerceFactory;
+use Contenir\Commerce\Tests\TestAsset\Payment\FakeDirectChargeGateway;
 use Contenir\Commerce\Tests\TestAsset\Payment\FakePaymentGateway;
 use Contenir\Commerce\Tests\Trait\RateTableTrait;
 use Contenir\Commerce\Tests\Trait\SqliteDatabaseTrait;
@@ -58,6 +63,7 @@ use Psr\EventDispatcher\EventDispatcherInterface;
 
 use function array_map;
 use function array_merge_recursive;
+use function count;
 
 /**
  * The shipped wiring in a real laminas-servicemanager, alongside
@@ -85,6 +91,7 @@ final class ContainerWiringTest extends TestCase
             'commerce settings'  => [CommerceSettings::class],
             'checkout service'   => [CheckoutService::class],
             'completion service' => [CompletionService::class],
+            'direct charges'     => [DirectChargeService::class],
             'fulfilment service' => [FulfilmentService::class],
             'shipping zones'     => [ShippingZoneRepository::class],
             'zone countries'     => [ShippingZoneCountryRepository::class],
@@ -210,6 +217,49 @@ final class ContainerWiringTest extends TestCase
     }
 
     #[Test]
+    public function theWiredDirectChargeFailsCatchablyWithoutAGateway(): void
+    {
+        $this->insertTote();
+        $container = $this->container([]);
+        $order     = $container->get(CheckoutService::class)->createPendingOrder(
+            [new PurchaseItem(1, 'Tote bag', Money::fromCents(3_500))],
+            new CustomerDetails('Avery Buyer', 'avery@example.test'),
+        );
+
+        $this->expectExceptionObject(PaymentFailedException::directChargeNotConfigured());
+
+        $container->get(DirectChargeService::class)->chargeOrder($order, $this->card(), 'attempt-1');
+    }
+
+    #[Test]
+    public function theWiredDirectChargeGoesThroughTheSitesGatewayAndIsRefundedThroughIt(): void
+    {
+        $this->insertTote();
+        $events    = new RecordingEventDispatcher();
+        $gateway   = new FakeDirectChargeGateway();
+        $container = $this->container([]);
+        $container->setService(DirectChargeGatewayInterface::class, $gateway);
+        $container->setService(EventDispatcherInterface::class, $events);
+        $order = $container->get(CheckoutService::class)->createPendingOrder(
+            [new PurchaseItem(1, 'Tote bag', Money::fromCents(3_500))],
+            new CustomerDetails('Avery Buyer', 'avery@example.test'),
+        );
+
+        $outcome = $container->get(DirectChargeService::class)->chargeOrder($order, $this->card(), 'a')->outcome;
+        $container->get(FulfilmentService::class)->refundOrder($order);
+
+        static::assertSame(
+            [CompletionOutcome::Completed, 9, ['txn_fake_1'], 3],
+            [
+                $outcome,
+                $this->column('item_variant', 'stock', 'item_variant_id', 1),
+                array_map(static fn(array $refund): string => $refund['chargeId'], $gateway->refunds),
+                count($events->events),
+            ],
+        );
+    }
+
+    #[Test]
     public function theWiredOrderManagerPricesShippingFromTheRateTable(): void
     {
         $this->insertTote();
@@ -284,6 +334,11 @@ final class ContainerWiringTest extends TestCase
     protected function setUp(): void
     {
         $this->setUpDatabase();
+    }
+
+    private function card(): CardDetails
+    {
+        return new CardDetails('Avery Buyer', '4111111111111111', 12, 2030, '123');
     }
 
     /**
