@@ -89,8 +89,10 @@ change. A variant may appear in an order once, with its quantity.
 Each line records the item and variant ids and snapshots of the title, label, description, unit price and quantity,
 so the order stays accurate after the item changes or is deleted (the ids become null). The order total is the sum of
 unit price times quantity, plus the shipping charge of a shipped order, worked out by `Order\OrderPricing`, which
-also prices a cart (`Cart\CartPricer`), so an order records the figures its cart showed. The reference prefix and the tax rate recorded on the order (`gstAmount`) come from
-[configuration](configuration.md); the defaults are `ORD` and 10% GST.
+also prices a cart (`Cart\CartPricer`), so an order records the figures its cart showed. The tax rate (`taxRate`)
+and the tax it gives (`gstAmount`) come from the tax rule for the delivery address (see
+[money and tax](money.md#the-tax-rate-of-an-order)): by default 10% GST, or none for delivery outside Australia. The
+reference prefix comes from [configuration](configuration.md); the default is `ORD`.
 
 ## Shipped orders
 

@@ -4,15 +4,17 @@ declare(strict_types=1);
 
 namespace Contenir\Commerce\Tests\Unit\Order;
 
-use Contenir\Commerce\Config\CommerceSettings;
 use Contenir\Commerce\Exception\OverflowException;
 use Contenir\Commerce\Money\Money;
+use Contenir\Commerce\Money\TaxRate;
 use Contenir\Commerce\Order\OrderPricing;
 use Contenir\Commerce\Order\OrderTotals;
 use Contenir\Commerce\Order\PurchaseItem;
 use Contenir\Commerce\Shipping\ShippingOption;
+use Contenir\Commerce\Tax\HomeCountryTaxRule;
 use Contenir\Commerce\Tests\TestAsset\Factory\CommerceFactory;
 use Contenir\Commerce\Tests\TestAsset\Shipping\FixedShippingRate;
+use Contenir\Commerce\Tests\TestAsset\Tax\FixedTaxRule;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
@@ -27,21 +29,39 @@ final class OrderPricingTest extends TestCase
      */
     private static function amounts(OrderTotals $totals): array
     {
-        return [$totals->items->amount, $totals->shipping->amount, $totals->total->amount, $totals->tax->amount];
+        return [
+            $totals->items->amount,
+            $totals->shipping->amount,
+            $totals->total->amount,
+            $totals->tax->amount,
+            $totals->taxRate->partsPerMillion,
+        ];
     }
 
     #[Test]
-    public function anOrderThatIsNotShippedPaysNoShipping(): void
+    public function anExportPaysTheSamePriceWithNoTax(): void
     {
-        static::assertSame([194_000, 0, 194_000, 17_636], self::amounts($this->pricing()->totalsFor($this->items())));
+        static::assertSame(
+            [194_000, 1_500, 195_500, 0, 0],
+            self::amounts($this->pricing()->totalsFor($this->items(), CommerceFactory::deliveryAddress('NZ'))),
+        );
+    }
+
+    #[Test]
+    public function anOrderThatIsNotShippedPaysNoShippingAndTheHomeRate(): void
+    {
+        static::assertSame(
+            [194_000, 0, 194_000, 17_636, 100_000],
+            self::amounts($this->pricing()->totalsFor($this->items())),
+        );
     }
 
     #[Test]
     public function aShippedOrderPaysTheFirstOptionAndTaxOnTheWhole(): void
     {
         static::assertSame(
-            [194_000, 1_500, 195_500, 17_773],
-            self::amounts($this->pricing()->totalsFor($this->items(), CommerceFactory::deliveryAddress('NZ'))),
+            [194_000, 1_500, 195_500, 17_773, 100_000],
+            self::amounts($this->pricing()->totalsFor($this->items(), CommerceFactory::deliveryAddress('AU'))),
         );
     }
 
@@ -49,24 +69,25 @@ final class OrderPricingTest extends TestCase
     public function noItemsCostNothingAndAreNotPricedForShipping(): void
     {
         static::assertSame(
-            [0, 0, 0, 0],
-            self::amounts($this->pricing()->totalsFor([], CommerceFactory::deliveryAddress('NZ'))),
+            [0, 0, 0, 0, 100_000],
+            self::amounts($this->pricing()->totalsFor([], CommerceFactory::deliveryAddress('AU'))),
         );
     }
 
     #[Test]
-    public function theTaxIsAtTheConfiguredRate(): void
+    public function theTaxIsAtTheRateTheRuleChooses(): void
     {
         $pricing = new OrderPricing(
             new FixedShippingRate([new ShippingOption('Post', Money::zero())]),
-            new CommerceSettings(
-                taxRate: 20,
-            ),
+            new FixedTaxRule(TaxRate::fromPercent(20)),
         );
 
         static::assertSame(
-            [12_000, 0, 12_000, 2_000],
-            self::amounts($pricing->totalsFor([new PurchaseItem(1, 'Print', Money::fromCents(6_000), 2)])),
+            [12_000, 0, 12_000, 2_000, 200_000],
+            self::amounts($pricing->totalsFor(
+                [new PurchaseItem(1, 'Print', Money::fromCents(6_000), 2)],
+                CommerceFactory::deliveryAddress('NZ'),
+            )),
         );
     }
 
@@ -99,7 +120,7 @@ final class OrderPricingTest extends TestCase
                 new ShippingOption('Standard', Money::fromCents(1_500)),
                 new ShippingOption('Express', Money::fromCents(3_000)),
             ]),
-            new CommerceSettings(),
+            new HomeCountryTaxRule(TaxRate::gst()),
         );
     }
 }

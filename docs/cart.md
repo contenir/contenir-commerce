@@ -85,7 +85,8 @@ foreach ($priced->lines as $line) {
 $priced->totals->items;       // Money: the lines that can be bought
 $priced->totals->shipping;    // Money: the shipping rate's first option for the address; $0 without one
 $priced->totals->total;       // items plus shipping
-$priced->totals->tax;         // the tax the total includes, at the configured rate
+$priced->totals->tax;         // the tax the total includes, at the tax rule's rate for the address
+$priced->totals->taxRate;     // that rate (TaxRate): the configured one without an address, none for an export
 $priced->hasUnavailable();
 $priced->cart;                // the cart without lines whose variant or item is gone
 ```
@@ -98,7 +99,9 @@ cart that cannot be shipped there throws `UnshippableException`. `$priced->purch
 can be bought as `PurchaseItem`s, built from the stored rows.
 
 The totals come from `Order\OrderPricing`, the calculation `CheckoutService::createPendingOrder()` records an order
-with, so a priced cart and the order created from it always agree: items, then shipping, then tax on the whole.
+with, so a priced cart and the order created from it always agree: items, then shipping, then tax on the whole at the
+rate the tax rule (`Tax\TaxRuleInterface`) chooses for the address. Without an address the cart shows the configured
+rate, since the country is not known yet; see [money and tax](money.md#the-tax-rate-of-an-order).
 
 ### Discounts
 
@@ -115,7 +118,7 @@ $order = $container->get(CartCheckout::class)->createPendingOrder($cart, $custom
 
 `CartCheckout` builds one `PurchaseItem` per line from the stored rows and passes them to
 `CheckoutService::createPendingOrder()`, which checks them again and writes the order: the same total, shipping
-charge and tax (`gstAmount`) as `CartPricer` shows for the cart and address. Every line must be bought: a line that
-can no longer be bought, or whose variant or item is gone ("Item variant 31"), throws `ItemUnavailableException`,
-and an empty cart throws `InvalidArgumentException`. Nothing is written then. Continue with `beginCheckout()` as for
+charge, tax rate and tax (`gstAmount`) as `CartPricer` shows for the cart and address. Every line must be bought: a
+line that can no longer be bought, or whose variant or item is gone ("Item variant 31"), throws
+`ItemUnavailableException`, and an empty cart throws `InvalidArgumentException`. Nothing is written then. Continue with `beginCheckout()` as for
 any pending order (see [orders](orders.md)).

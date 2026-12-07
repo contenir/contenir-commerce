@@ -45,6 +45,53 @@ million. The configured rate is `CommerceSettings::$taxRate`.
 $total->gstComponent();                         // 10% GST
 $total->gstComponent($settings->taxRate);       // the configured rate
 $total->gstComponent(TaxRate::fromPercent(20)); // 20% VAT
+
+TaxRate::none();                                // 0%: an export
+TaxRate::fromPartsPerMillion(100_000);          // a stored rate, read back (10%)
+$rate->isNone();
+```
+
+`fromPartsPerMillion()` accepts 0 to 1,000,000 (0% to 100%) and throws `InvalidArgumentException` otherwise.
+
+## The tax rate of an order
+
+Each order has one tax rate, for its items and its shipping, chosen by the `Tax\TaxRuleInterface` service from the
+delivery address:
+
+```php
+interface TaxRuleInterface
+{
+    public function rateFor(?DeliveryAddress $address): TaxRate;
+}
+```
+
+The standard rule, `Tax\HomeCountryTaxRule`, gives the configured rate (`tax_rate`, 10% by default) for delivery in
+the home country (`home_country`, `AU` by default; see [configuration](configuration.md)) and `TaxRate::none()` for
+delivery anywhere else. An order that is not shipped, and a cart priced before the buyer gives an address, take the
+configured rate. Prices include the tax whatever the rate, so an export costs the buyer the same and records no tax.
+
+`Order\OrderPricing` asks the rule once per cart or order, and `OrderTotals` carries the rate (`taxRate`) beside
+the tax (`tax`). The order records both: `AbstractOrderEntity::$taxRate` (the `tax_rate` column, in parts per
+million; `getTaxRate()` returns a `TaxRate`) and `$gstAmount`. What the buyer is told is the site's choice, for
+example:
+
+```php
+$totals = $pricer->price($cart, $address)->totals;
+
+echo $totals->taxRate->isNone()
+    ? 'GST-free export'
+    : sprintf('Includes %s of %s', $settings->taxLabel, $totals->tax->format());
+```
+
+To charge tax by other rules (by state, or one rate everywhere), register your own implementation under
+`Contenir\Commerce\Tax\TaxRuleInterface`; the cart and the order both use it:
+
+```php
+'dependencies' => [
+    'factories' => [
+        Contenir\Commerce\Tax\TaxRuleInterface::class => App\Tax\MyTaxRuleFactory::class,
+    ],
+],
 ```
 
 ## Rounding
@@ -72,18 +119,18 @@ Other rates can tie (20% of a 3-cent price is half a cent), and ties round up.
 | $0.03 | 100% | $0.02 (a tie, rounded up) |
 | any | 0% | $0.00 |
 
-An order's tax is computed once, on its total, not summed per line, and stored in `gstAmount` (the column keeps its
-name whatever the tax is called).
+An order's tax is computed once, on its total at its tax rate, not summed per line, and stored in `gstAmount` (the
+column keeps its name whatever the tax is called).
 
 ## Errors
 
 | Exception | When |
 | --- | --- |
-| `Exception\InvalidArgumentException` | A negative amount, a subtraction below zero, a negative quantity, a tax rate outside 0 to 100 |
+| `Exception\InvalidArgumentException` | A negative amount, a subtraction below zero, a negative quantity, a tax rate outside 0% to 100% |
 | `Exception\OverflowException` | A sum or product beyond the integer range of cents |
 
 Both extend the SPL exception of the same name and implement `Exception\ExceptionInterface`.
 
 Entities store amounts as `int` cents (`ItemVariantEntity::$price`, `OrderEntity::$total`, `OrderEntity::$gstAmount`,
 `OrderItemEntity::$unitPrice`); `getPrice()`, `getUnitPrice()`, `getTotal()` and `getGstAmount()` return them as
-`Money`.
+`Money`. `OrderEntity::$taxRate` stores the rate in parts per million, and `getTaxRate()` returns it as a `TaxRate`.

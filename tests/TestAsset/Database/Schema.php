@@ -45,7 +45,7 @@ final class Schema
                 delivery_address_2 TEXT, delivery_suburb TEXT, delivery_state TEXT, delivery_postcode TEXT,
                 delivery_country TEXT, status TEXT NOT NULL DEFAULT \'pending\',
                 total INTEGER NOT NULL DEFAULT 0, shipping_charge INTEGER NOT NULL DEFAULT 0,
-                gst_amount INTEGER NOT NULL DEFAULT 0,
+                gst_amount INTEGER NOT NULL DEFAULT 0, tax_rate INTEGER NOT NULL DEFAULT 0,
                 refunded_amount INTEGER NOT NULL DEFAULT 0,
                 stripe_checkout_session_id TEXT, stripe_payment_intent_id TEXT, customer_notes TEXT,
                 staff_notes TEXT, carrier TEXT, tracking_number TEXT, paid_at TEXT, dispatched_at TEXT,
