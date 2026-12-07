@@ -71,6 +71,15 @@ DELETE i FROM commerce_order_item i JOIN commerce_order o ON o.order_id = i.orde
 DELETE FROM commerce_order WHERE status = 'cancelled' AND paid_at IS NULL;
 ```
 
+### The cart
+
+New, and nothing to change: `Cart\Cart`, `CartEditor`, `CartPricer` and `CartCheckout` (see
+[docs/cart.md](docs/cart.md)) give a site a cart checked against its variants and priced as its order will be.
+`CheckoutService::createPendingOrder()` now works out its total, shipping charge and tax through the new
+`Order\OrderPricing`; the figures it records are unchanged. A site with a cart of its own can keep it, or store
+`Cart` lines instead and build the order with `CartCheckout`. The new `contenir_commerce.cart_max_quantity` key (99 by
+default) limits a cart line.
+
 ### Database
 
 Add the columns, and record the orders already refunded as refunded in full (MySQL):

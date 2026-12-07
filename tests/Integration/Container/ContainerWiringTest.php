@@ -4,9 +4,15 @@ declare(strict_types=1);
 
 namespace Contenir\Commerce\Tests\Integration\Container;
 
+use Contenir\Commerce\Cart\Cart;
+use Contenir\Commerce\Cart\CartCheckout;
+use Contenir\Commerce\Cart\CartEditor;
+use Contenir\Commerce\Cart\CartLineProblem;
+use Contenir\Commerce\Cart\CartPricer;
 use Contenir\Commerce\Clock\SystemClock;
 use Contenir\Commerce\Config\CommerceSettings;
 use Contenir\Commerce\ConfigProvider;
+use Contenir\Commerce\Exception\CartLineRejectedException;
 use Contenir\Commerce\Model\Repository\EmailLogRepository;
 use Contenir\Commerce\Model\Repository\ItemRepository;
 use Contenir\Commerce\Model\Repository\ItemVariantRepository;
@@ -26,6 +32,7 @@ use Contenir\Commerce\Order\Event\OrderStatusChanged;
 use Contenir\Commerce\Order\FulfilmentService;
 use Contenir\Commerce\Order\ItemInventory;
 use Contenir\Commerce\Order\OrderManager;
+use Contenir\Commerce\Order\OrderPricing;
 use Contenir\Commerce\Order\OrderStatus;
 use Contenir\Commerce\Order\PurchaseItem;
 use Contenir\Commerce\Payment\PaymentGatewayInterface;
@@ -84,7 +91,20 @@ final class ContainerWiringTest extends TestCase
             'shipping classes'   => [ShippingClassRepository::class],
             'shipping rates'     => [ShippingRateRepository::class],
             'the rate table'     => [RateTableShipping::class, ShippingRateInterface::class],
+            'order pricing'      => [OrderPricing::class],
+            'cart editor'        => [CartEditor::class],
+            'cart pricer'        => [CartPricer::class],
+            'cart checkout'      => [CartCheckout::class],
         ];
+    }
+
+    #[Test]
+    public function aCartMaximumOfOneAllowsOneUnit(): void
+    {
+        $this->insertTote();
+        $editor = $this->container(['contenir_commerce' => ['cart_max_quantity' => 1]])->get(CartEditor::class);
+
+        static::assertSame(1, $editor->add(Cart::empty(), 1, 1)->quantityOf(1));
     }
 
     #[Test]
@@ -104,6 +124,17 @@ final class ContainerWiringTest extends TestCase
     public function everyServiceResolves(string $class, ?string $service = null): void
     {
         static::assertInstanceOf($class, $this->container([])->get($service ?? $class));
+    }
+
+    #[Test]
+    public function theCartMaximumComesFromTheCommerceConfigKey(): void
+    {
+        $this->insertTote();
+        $editor = $this->container(['contenir_commerce' => ['cart_max_quantity' => 3]])->get(CartEditor::class);
+
+        $this->expectExceptionObject(CartLineRejectedException::forProblem(1, 4, CartLineProblem::TooMany));
+
+        $editor->add(Cart::empty()->add(1, 3), 1, 1);
     }
 
     #[Test]
@@ -140,6 +171,18 @@ final class ContainerWiringTest extends TestCase
         );
 
         static::assertSame('GG', $settings->orderReferencePrefix);
+    }
+
+    #[Test]
+    public function theWiredCartCheckoutRecordsTheCartsLines(): void
+    {
+        $this->insertTote();
+        $order = $this->container([])->get(CartCheckout::class)->createPendingOrder(
+            Cart::empty()->add(1, 2),
+            new CustomerDetails('Avery Buyer', 'avery@example.test'),
+        );
+
+        static::assertSame(7_000, $this->column('commerce_order', 'total', 'order_id', $order->getId()));
     }
 
     #[Test]

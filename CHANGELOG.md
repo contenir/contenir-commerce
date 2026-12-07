@@ -6,10 +6,19 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased] - 2026-10-19
 
-Partial refunds; shipping statuses, dispatch details, status and refund events; and shipping. See "After
+Partial refunds; shipping statuses, dispatch details, status and refund events; shipping; and the cart. See "After
 2.0.0-RC3" in [UPGRADE-2.0.md](UPGRADE-2.0.md).
 
 ### Added
+
+- The cart ([docs/cart.md](docs/cart.md)): `Cart\Cart` and `Cart\CartLine`, an immutable set of variants and
+  quantities; `Cart\CartEditor`, which adds to and updates its lines after checking the stored variant (listed, in
+  stock, at most `contenir_commerce.cart_max_quantity` units, 99 by default) and throws
+  `Exception\CartLineRejectedException` with a `Cart\CartLineProblem` otherwise; `Cart\CartPricer`, which prices a cart
+  without writing an order (`Cart\PricedCart`, `Cart\PricedLine`: items, shipping for a delivery address, total and
+  tax); and `Cart\CartCheckout`, which creates the pending order for a cart. There is no discount yet.
+- `Order\OrderPricing` and `Order\OrderTotals`: what a set of purchase items costs (items, shipping, total, tax). Both
+  `CartPricer` and `CheckoutService::createPendingOrder()` use it, so an order records the figures its cart showed.
 
 - `OrderStatus::Processing`, `Dispatched` and `Delivered` (`processing`, `dispatched`, `delivered`), labelled
   "Processing", "Dispatched" and "Delivered". `paid` may move to `processing` or `dispatched`, `processing` to
