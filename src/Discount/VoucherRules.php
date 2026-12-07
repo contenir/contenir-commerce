@@ -93,11 +93,11 @@ final readonly class VoucherRules
     public function problemFor(Money $items, int $timesUsed, DateTimeImmutable $now): ?VoucherProblem
     {
         return match (true) {
-            null !== $this->startsAt && $now < $this->startsAt => VoucherProblem::NotStarted,
-            null !== $this->endsAt && $now >= $this->endsAt => VoucherProblem::Expired,
+            null !== $this->startsAt && $now < $this->startsAt            => VoucherProblem::NotStarted,
+            null !== $this->endsAt && $now >= $this->endsAt               => VoucherProblem::Expired,
             null !== $this->usageLimit && $timesUsed >= $this->usageLimit => VoucherProblem::UsedUp,
-            $this->isBelowMinimumSpend($items) => VoucherProblem::BelowMinimumSpend,
-            default => null,
+            $this->isBelowMinimumSpend($items)                            => VoucherProblem::BelowMinimumSpend,
+            default                                                       => null,
         };
     }
 
