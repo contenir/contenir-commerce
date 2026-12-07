@@ -104,14 +104,24 @@ final class VoucherRulesTest extends TestCase
         $after  = new DateTimeImmutable('2026-08-20 10:00:01');
 
         return [
-            'no rules'                   => [self::rules(), 0, 0, null],
-            'starting now'               => [self::rules(startsAt: $now), 9_000, 0, null],
-            'starting a second from now' => [self::rules(startsAt: $after), 9_000, 0, VoucherProblem::NotStarted],
-            'ending a second from now'   => [self::rules(endsAt: $after), 9_000, 0, null],
-            'ending now'                 => [self::rules(endsAt: $now), 9_000, 0, VoucherProblem::Expired],
-            'ended a second ago' => [self::rules(endsAt: $now->modify('-1 second')), 9_000, 0, VoucherProblem::Expired],
-            'one use left'       => [self::rules(usageLimit: 2), 9_000, 1, null],
-            'no uses left'       => [self::rules(usageLimit: 2), 9_000, 2, VoucherProblem::UsedUp],
+            'no rules'                           => [self::rules(), 0, 0, null],
+            'starting now'                       => [self::rules(startsAt: $now), 9_000, 0, null],
+            'starting a second from now'         => [
+                self::rules(startsAt: $after),
+                9_000,
+                0,
+                VoucherProblem::NotStarted,
+            ],
+            'ending a second from now'           => [self::rules(endsAt: $after), 9_000, 0, null],
+            'ending now'                         => [self::rules(endsAt: $now), 9_000, 0, VoucherProblem::Expired],
+            'ended a second ago'                 => [
+                self::rules(endsAt: $now->modify('-1 second')),
+                9_000,
+                0,
+                VoucherProblem::Expired,
+            ],
+            'one use left'                       => [self::rules(usageLimit: 2), 9_000, 1, null],
+            'no uses left'                       => [self::rules(usageLimit: 2), 9_000, 2, VoucherProblem::UsedUp],
             'used more than its limit'           => [self::rules(usageLimit: 2), 9_000, 3, VoucherProblem::UsedUp],
             'no limit'                           => [self::rules(), 9_000, 1_000, null],
             'exactly the minimum spend'          => [self::rules(minimumSpend: 9_000), 9_000, 0, null],

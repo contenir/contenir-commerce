@@ -123,7 +123,7 @@ final class RepositoryFactory
             ShippingZoneCountryRepository::class => new ShippingZoneCountryRepository($em),
             ShippingClassRepository::class       => new ShippingClassRepository($em),
             ShippingRateRepository::class        => new ShippingRateRepository($em),
-            VoucherRepository::class             => new VoucherRepository(
+            VoucherRepository::class => new VoucherRepository(
                 $em,
                 $this->adapter($container),
                 ServiceLocator::get($container, TypeRegistry::class),

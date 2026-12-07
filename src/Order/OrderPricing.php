@@ -58,10 +58,9 @@ final readonly class OrderPricing
         }
 
         $discount = null === $voucher ? Money::zero() : $this->discountFor($voucher, $itemsTotal);
-        $shipping =
-            null === $deliveryAddress || [] === $items
-                ? Money::zero()
-                : $this->shipping->optionsFor($items, $deliveryAddress)[0]->charge;
+        $shipping = null === $deliveryAddress || [] === $items
+            ? Money::zero()
+            : $this->shipping->optionsFor($items, $deliveryAddress)[0]->charge;
         $total   = $itemsTotal->subtract($discount)->add($shipping);
         $taxRate = $this->taxRule->rateFor($deliveryAddress);
 

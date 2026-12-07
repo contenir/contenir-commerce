@@ -25,7 +25,7 @@ enum VoucherDiscountType: string
     public function label(): string
     {
         return match ($this) {
-            self::Amount     => 'Amount',
+            self::Amount => 'Amount',
             self::Percentage => 'Percentage',
         };
     }

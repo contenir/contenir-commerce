@@ -42,10 +42,10 @@ enum VoucherProblem: string
     public function message(): string
     {
         return match ($this) {
-            self::Unknown           => 'Sorry, that code is not valid.',
-            self::NotStarted        => 'Sorry, that code cannot be used yet.',
-            self::Expired           => 'Sorry, that code has expired.',
-            self::UsedUp            => 'Sorry, that code has already been used.',
+            self::Unknown => 'Sorry, that code is not valid.',
+            self::NotStarted => 'Sorry, that code cannot be used yet.',
+            self::Expired => 'Sorry, that code has expired.',
+            self::UsedUp => 'Sorry, that code has already been used.',
             self::BelowMinimumSpend => 'That code needs a larger order.',
         };
     }
