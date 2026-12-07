@@ -163,6 +163,8 @@ checkout's `beginCheckout()` and `completeFromCheckoutSession()` in one step, in
 | Provider failure or no answer | `PaymentFailedException`; rolled back, the order stays `pending`. The charge may have been made: check the provider before the buyer pays again |
 | An item sold or unlisted meanwhile | `ItemUnavailableException`, listing the titles; nothing is charged |
 | Cancelled order, or one whose hosted checkout has begun | `InvalidTransitionException`; nothing is charged |
+| Pending, but still claimed by an attempt that never finished (only possible on a database without transactions) | `PaymentFailedException`; nothing is charged. Check the provider, then clear `direct_charge_id` or cancel the order |
+| The order cannot be saved after the provider approved the charge | The database error; rolled back, so the buyer is charged but the order stays `pending` without the charge id. Find the charge at the provider by the order reference |
 
 `$attempt` identifies one attempt to pay: generate one per card form shown and send it with the form, so that a
 resubmitted form keeps its key. The idempotency key is `contenir-commerce-charge-<order ref>-<attempt>`. A new

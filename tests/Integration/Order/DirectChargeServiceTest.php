@@ -253,6 +253,30 @@ final class DirectChargeServiceTest extends TestCase
     }
 
     #[Test]
+    public function anOrderStillClaimedByAnUnfinishedAttemptIsNotCharged(): void
+    {
+        $order = $this->pendingOrder();
+        $this->updateBehindTheManager("UPDATE commerce_order SET direct_charge_id = 'attempt-0' WHERE order_id = 1");
+
+        try {
+            $this->charging->chargeOrder($order, $this->card(), 'attempt-1');
+            static::fail('Expected PaymentFailedException');
+        } catch (PaymentFailedException $e) {
+            $message = $e->getMessage();
+        }
+
+        static::assertSame(
+            [
+                'Order "ORD-2026-0001" is claimed by a direct charge that never finished; '
+                    . 'check the provider before charging again',
+                [],
+                ['status' => 'pending', 'direct_charge_id' => 'attempt-0'],
+            ],
+            [$message, $this->directCharges->attempts, $this->orderRow(['status', 'direct_charge_id'])],
+        );
+    }
+
+    #[Test]
     public function anOrderWhoseHostedCheckoutHasBegunIsNotCharged(): void
     {
         $order = $this->checkedOutOrder();

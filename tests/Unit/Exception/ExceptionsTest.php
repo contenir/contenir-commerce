@@ -99,6 +99,10 @@ final class ExceptionsTest extends TestCase
                 PaymentFailedException::notConfigured(),
                 'Stripe is not configured: set stripe.secret_key in local configuration',
             ],
+            'charge unfinished'      => [
+                PaymentFailedException::chargeUnfinished('LR-2026-0001'),
+                'Order "LR-2026-0001" is claimed by a direct charge that never finished; check the provider before charging again',
+            ],
             'no direct charges'      => [
                 PaymentFailedException::directChargeNotConfigured(),
                 'No direct-charge gateway is configured: register a DirectChargeGatewayInterface service',

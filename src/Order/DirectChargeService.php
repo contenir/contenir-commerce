@@ -72,10 +72,18 @@ final readonly class DirectChargeService
      * Returns Completed when this call charged the card, or
      * AlreadyCompleted, without charging, when the order was already paid.
      *
+     * The provider is called inside the transaction, so the order's row and
+     * its variants' rows stay locked for the length of the call. If saving
+     * or committing fails after the provider approved the charge, the buyer
+     * has been charged but the order stays pending and the charge id is not
+     * recorded: the database error propagates, and the charge must be found
+     * at the provider by the order reference.
+     *
      * @param array<string, string> $metadata sent to the gateway with the order's reference and id
      *
      * @throws PaymentDeclinedException When the card was declined; the order stays pending.
      * @throws PaymentFailedException When the provider failed; the order stays pending, and the charge may have been made.
+     *     Also when an earlier attempt's claim on the order was never released (only possible without transactions).
      * @throws ItemUnavailableException When an item has sold out, been unlisted or been deleted; nothing was charged.
      * @throws InvalidTransitionException When the order has been cancelled or its hosted checkout has begun.
      * @throws OrderNotFoundException When the order has not been saved.
@@ -121,11 +129,7 @@ final readonly class DirectChargeService
             fn(): bool => $this->claimAndCharge($order, $request, $items, $now),
         );
         if (! $charged) {
-            $this->store->refresh($order);
-
-            return OrderStatus::Cancelled === $order->status
-                ? throw InvalidTransitionException::checkoutNotPending($order->status)
-                : new CompletionResult($order, CompletionOutcome::AlreadyCompleted);
+            return $this->notCharged($order);
         }
 
         $this->inventory->refresh($items);
@@ -176,5 +180,27 @@ final readonly class DirectChargeService
         $this->store->save($order);
 
         return true;
+    }
+
+    /**
+     * An order this call could not claim: paid or settled since, cancelled,
+     * or still pending with the claim of an attempt that never finished.
+     *
+     * @throws InvalidTransitionException When the order has been cancelled.
+     * @throws PaymentFailedException When the order is pending but claimed.
+     * @throws DbModelException
+     */
+    private function notCharged(AbstractOrderEntity $order): CompletionResult
+    {
+        $this->store->refresh($order);
+        if (OrderStatus::Pending === $order->status) {
+            throw PaymentFailedException::chargeUnfinished($order->orderRef);
+        }
+
+        if (OrderStatus::Cancelled === $order->status) {
+            throw InvalidTransitionException::checkoutNotPending($order->status);
+        }
+
+        return new CompletionResult($order, CompletionOutcome::AlreadyCompleted);
     }
 }
