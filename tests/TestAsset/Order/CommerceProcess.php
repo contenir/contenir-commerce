@@ -15,11 +15,13 @@ use Contenir\Commerce\Model\Repository\VoucherRepository;
 use Contenir\Commerce\Money\TaxRate;
 use Contenir\Commerce\Order\CheckoutService;
 use Contenir\Commerce\Order\CompletionService;
+use Contenir\Commerce\Order\DirectChargeService;
 use Contenir\Commerce\Order\ItemInventory;
 use Contenir\Commerce\Order\OrderPricing;
 use Contenir\Commerce\Order\OrderStore;
 use Contenir\Commerce\Order\PurchaseItemCheck;
 use Contenir\Commerce\Order\Refunder;
+use Contenir\Commerce\Payment\DirectChargeGatewayInterface;
 use Contenir\Commerce\Payment\PaymentGatewayInterface;
 use Contenir\Commerce\Shipping\RateTableShipping;
 use Contenir\Commerce\Tax\HomeCountryTaxRule;
@@ -35,21 +37,30 @@ use Psr\Clock\ClockInterface;
 
 /**
  * One request's order services on its own database connection and its own
- * EntityManager, as a separate PHP process handling a webhook would have,
+ * EntityManager, as a separate PHP process handling a webhook or a card
+ * form would have,
  * with a dispatcher of its own that records the events it dispatches.
  */
 final readonly class CommerceProcess
 {
     public ItemVariantRepository $variants;
 
+    public OrderRepository $orders;
+
     public CheckoutService $checkout;
 
     public CompletionService $completion;
 
+    public DirectChargeService $charging;
+
     public RecordingEventDispatcher $events;
 
-    public function __construct(string $dsn, PaymentGatewayInterface $gateway, ClockInterface $clock)
-    {
+    public function __construct(
+        string $dsn,
+        PaymentGatewayInterface $gateway,
+        DirectChargeGatewayInterface $directCharges,
+        ClockInterface $clock,
+    ) {
         $pdo = new PDO($dsn);
         $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
         $driver  = new Driver(connection: new Connection($pdo));
@@ -57,7 +68,8 @@ final readonly class CommerceProcess
         $em      = new EntityManager($adapter);
 
         $this->variants = new ItemVariantRepository($em, $adapter, TypeRegistry::withDefaults());
-        $store          = new OrderStore($em, new OrderRepository($em), new OrderItemRepository($em), $clock);
+        $this->orders   = new OrderRepository($em, adapter: $adapter);
+        $store          = new OrderStore($em, $this->orders, new OrderItemRepository($em), $clock);
         $vouchers       = new VoucherRepository($em, $adapter, TypeRegistry::withDefaults());
         $inventory      = new ItemInventory(new ItemRepository($em), $this->variants, $vouchers);
         $this->checkout = new CheckoutService(
@@ -83,6 +95,14 @@ final readonly class CommerceProcess
             $inventory,
             new Refunder($gateway),
             $gateway,
+            $this->events,
+        );
+        $this->charging = new DirectChargeService(
+            $store,
+            $this->orders,
+            $inventory,
+            $directCharges,
+            new CommerceSettings(),
             $this->events,
         );
     }

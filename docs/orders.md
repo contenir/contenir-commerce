@@ -172,10 +172,23 @@ other, and the second matches no row. An edition with units left serves both. Th
 does not depend on the isolation level, and behaves the same on SQLite, MySQL and PostgreSQL. Variants whose stock is
 not tracked are not claimed; a variant deleted since checkout cannot be.
 
+Before it claims anything, the completion moves the order itself from `pending` with one conditional update, the
+first write of its transaction (`OrderRepository::markPaid()`):
+
+```sql
+UPDATE commerce_order SET status = 'paid' WHERE order_id = ? AND status = 'pending'
+```
+
+Of two completions of the same order at once (the webhook and the thank-you page together), the database lets one
+through and holds the other until it commits; the second then matches no row, writes nothing, and settles the order as
+it now stands: `AlreadyCompleted`, with its stock taken, its voucher used and `OrderStatusChanged` dispatched once,
+whether or not its variants' stock is tracked. An order cancelled while its payment completed is refunded and stays
+`cancelled` (`RefundedCancelled`).
+
 If any line of the order cannot be claimed, the transaction is rolled back, returning the units already claimed for
-it, and the payment takes the race-refund path. That path re-reads the order first: if another completion of the
-same order (the webhook and the thank-you page together) settled it in the meantime, the claim was lost to the
-order itself, and the outcome is `AlreadyCompleted` with nothing refunded.
+it and the order to `pending`, and the payment takes the race-refund path, which moves the order from `pending` the
+same way before refunding: if another completion of the same order settled it in the meantime, the claim was lost to
+the order itself, and the outcome is `AlreadyCompleted` with nothing refunded.
 
 After a successful completion, variants the `EntityManager` already holds are re-read, so they show their new stock.
 

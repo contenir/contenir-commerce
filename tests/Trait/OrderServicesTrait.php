@@ -222,7 +222,7 @@ trait OrderServicesTrait
     {
         return new OrderStore(
             $this->em,
-            new OrderRepository($this->em),
+            new OrderRepository($this->em, adapter: $this->adapter),
             new OrderItemRepository($this->em),
             $this->clock,
         );

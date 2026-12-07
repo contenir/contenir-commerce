@@ -6,17 +6,21 @@ namespace Contenir\Commerce\Tests\Integration\Order;
 
 use Contenir\Commerce\Order\CompletionOutcome;
 use Contenir\Commerce\Order\CompletionResult;
+use Contenir\Commerce\Payment\CardDetails;
 use Contenir\Commerce\Tests\TestAsset\Clock\MovableClock;
 use Contenir\Commerce\Tests\TestAsset\Database\Schema;
 use Contenir\Commerce\Tests\TestAsset\Factory\CommerceFactory;
 use Contenir\Commerce\Tests\TestAsset\Order\CommerceProcess;
+use Contenir\Commerce\Tests\TestAsset\Payment\FakeDirectChargeGateway;
 use Contenir\Commerce\Tests\TestAsset\Payment\FakePaymentGateway;
 use Override;
 use PDO;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
+use function array_map;
 use function bin2hex;
 use function is_array;
 use function random_bytes;
@@ -28,6 +32,9 @@ use function sprintf;
  * webhook and the thank-you page, or two buyers' webhooks) would run them.
  * The second completion has already read its order, and holds the variant
  * with stock left, when the first runs to the end; only then does it claim.
+ * A direct charge calls its provider inside its transaction, where SQLite
+ * lets no second writer in, so its race is the second request holding the
+ * order as it was read before the first charged it.
  *
  * The database is an in-memory, shared-cache SQLite database with a name
  * unique to each test, so nothing survives between tests.
@@ -35,6 +42,10 @@ use function sprintf;
 #[Group('integration')]
 final class ConcurrentCompletionTest extends TestCase
 {
+    private MovableClock $clock;
+
+    private FakeDirectChargeGateway $directCharges;
+
     private CommerceProcess $first;
 
     private FakePaymentGateway $gateway;
@@ -42,6 +53,17 @@ final class ConcurrentCompletionTest extends TestCase
     private PDO $holder;
 
     private CommerceProcess $second;
+
+    /**
+     * @return array<string, array{?int, list<mixed>}>
+     */
+    public static function stockThatDoesNotRunOut(): array
+    {
+        return [
+            'untracked stock'                => [null, [null, null]],
+            'an edition with units to spare' => [2, [1, '2026-08-20 10:00:00']],
+        ];
+    }
 
     #[Test]
     public function aClaimLostPartWayReturnsTheStockAlreadyClaimed(): void
@@ -76,6 +98,81 @@ final class ConcurrentCompletionTest extends TestCase
                 $lost->unavailableTitles,
                 $this->variantRow(1),
                 $this->variantRow(2),
+            ],
+        );
+    }
+
+    #[Test]
+    public function anOrderCancelledWhileItsPaymentCompletesIsRefundedWithoutTakingItsStock(): void
+    {
+        $order = $this->second->checkout->createPendingOrder(
+            [CommerceFactory::purchaseItem(1)],
+            CommerceFactory::customer(),
+        );
+        $this->second->checkout->beginCheckout($order, 'https://example.test/thanks', 'https://example.test/cart');
+        $this->gateway->completeSession('cs_fake_1', 'pi_late');
+        $this->gateway->beforeNextRetrieval(function (): void {
+            $this->holder->exec("UPDATE commerce_order SET status = 'cancelled' WHERE order_id = 1");
+        });
+
+        $result = $this->second->completion->completeFromCheckoutSession('cs_fake_1');
+
+        static::assertSame(
+            [
+                CompletionOutcome::RefundedCancelled,
+                ['contenir-commerce-cancelled-refund-pi_late'],
+                'cancelled',
+                [1, null],
+                ['refund 185000 full @ 2026-08-20 10:00:00'],
+            ],
+            [
+                $result->outcome,
+                array_map(static fn(array $refund): ?string => $refund['idempotencyKey'], $this->gateway->refunds),
+                $this->orderStatus(1),
+                $this->variantRow(1),
+                $this->second->events->moves(),
+            ],
+        );
+    }
+
+    /**
+     * @param list<mixed> $variantAfter
+     */
+    #[Test]
+    #[DataProvider('stockThatDoesNotRunOut')]
+    public function aSecondChargeOfTheSameOrderChargesAndTakesItsStockOnce(?int $stock, array $variantAfter): void
+    {
+        $this->stockVariantOne($stock);
+        $order = $this->first->checkout->createPendingOrder(
+            [CommerceFactory::purchaseItem(1)],
+            CommerceFactory::customer(),
+        );
+        $heldBySecond = $this->second->orders->find((int) $order->orderId);
+        $first        = $this->first->charging->chargeOrder($order, $this->card(), 'attempt-1');
+        $this->clock->moveTo('2026-08-20 10:05:00');
+
+        $second = $this->second->charging->chargeOrder(
+            $heldBySecond ?? static::fail('The second request could not read the order'),
+            $this->card(),
+            'attempt-2',
+        );
+
+        static::assertSame(
+            [
+                CompletionOutcome::Completed,
+                CompletionOutcome::AlreadyCompleted,
+                ['contenir-commerce-charge-ORD-2026-0001-attempt-1'],
+                ['paid', '2026-08-20 10:00:00'],
+                $variantAfter,
+                [['pending -> paid @ 2026-08-20 10:00:00'], []],
+            ],
+            [
+                $first->outcome,
+                $second->outcome,
+                $this->directCharges->attempts,
+                $this->orderRow(1),
+                $this->variantRow(1),
+                [$this->first->events->moves(), $this->second->events->moves()],
             ],
         );
     }
@@ -143,6 +240,48 @@ final class ConcurrentCompletionTest extends TestCase
                 $thankYouPage->voucherLost,
                 $this->holder->query('SELECT times_used FROM commerce_voucher')->fetchColumn(),
                 $this->holder->query('SELECT voucher_redeemed_at FROM commerce_order')->fetchColumn(),
+            ],
+        );
+    }
+
+    /**
+     * @param list<mixed> $variantAfter
+     */
+    #[Test]
+    #[DataProvider('stockThatDoesNotRunOut')]
+    public function aSecondCompletionOfTheSameOrderMarksItPaidAndTakesItsStockOnce(
+        ?int $stock,
+        array $variantAfter,
+    ): void {
+        $this->stockVariantOne($stock);
+        $order = $this->first->checkout->createPendingOrder(
+            [CommerceFactory::purchaseItem(1)],
+            CommerceFactory::customer(),
+        );
+        $this->first->checkout->beginCheckout($order, 'https://example.test/thanks', 'https://example.test/cart');
+        $this->gateway->completeSession('cs_fake_1', 'pi_once');
+        $webhook = null;
+        $this->gateway->beforeNextRetrieval(function () use (&$webhook): void {
+            $webhook = $this->first->completion->completeFromCheckoutSession('cs_fake_1');
+            $this->clock->moveTo('2026-08-20 10:05:00');
+        });
+
+        $thankYouPage = $this->second->completion->completeFromCheckoutSession('cs_fake_1');
+
+        static::assertSame(
+            [
+                CompletionOutcome::Completed,
+                CompletionOutcome::AlreadyCompleted,
+                ['paid', '2026-08-20 10:00:00'],
+                $variantAfter,
+                [['pending -> paid @ 2026-08-20 10:00:00'], []],
+            ],
+            [
+                $webhook instanceof CompletionResult ? $webhook->outcome : null,
+                $thankYouPage->outcome,
+                $this->orderRow(1),
+                $this->variantRow(1),
+                [$this->first->events->moves(), $this->second->events->moves()],
             ],
         );
     }
@@ -253,10 +392,12 @@ final class ConcurrentCompletionTest extends TestCase
         );
         $this->holder->exec('INSERT INTO item_variant (item_id, price, stock) VALUES (1, 185000, 1), (2, 98000, 1)');
 
-        $clock         = new MovableClock('2026-08-20 10:00:00');
-        $this->gateway = new FakePaymentGateway();
-        $this->first   = new CommerceProcess($dsn, $this->gateway, $clock);
-        $this->second  = new CommerceProcess($dsn, $this->gateway, $clock);
+        $clock               = new MovableClock('2026-08-20 10:00:00');
+        $this->clock         = $clock;
+        $this->gateway       = new FakePaymentGateway();
+        $this->directCharges = new FakeDirectChargeGateway();
+        $this->first         = new CommerceProcess($dsn, $this->gateway, $this->directCharges, $clock);
+        $this->second        = new CommerceProcess($dsn, $this->gateway, $this->directCharges, $clock);
     }
 
     #[Override]
@@ -265,12 +406,38 @@ final class ConcurrentCompletionTest extends TestCase
         unset($this->first, $this->second, $this->holder);
     }
 
+    private function card(): CardDetails
+    {
+        return new CardDetails('Card Holder', '4111 1111 1111 1111', 12, 2030, '987');
+    }
+
+    /**
+     * The order's status and when it was paid.
+     *
+     * @return list<mixed>
+     */
+    private function orderRow(int $orderId): array
+    {
+        $statement = $this->holder->prepare('SELECT status, paid_at FROM commerce_order WHERE order_id = :id');
+        $statement->execute(['id' => $orderId]);
+
+        $row = $statement->fetch(PDO::FETCH_NUM);
+
+        return is_array($row) ? $row : [];
+    }
+
     private function orderStatus(int $orderId): mixed
     {
         $statement = $this->holder->prepare('SELECT status FROM commerce_order WHERE order_id = :id');
         $statement->execute(['id' => $orderId]);
 
         return $statement->fetchColumn();
+    }
+
+    private function stockVariantOne(?int $stock): void
+    {
+        $statement = $this->holder->prepare('UPDATE item_variant SET stock = :stock WHERE item_variant_id = 1');
+        $statement->execute(['stock' => $stock]);
     }
 
     /**

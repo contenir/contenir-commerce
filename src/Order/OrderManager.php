@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Contenir\Commerce\Order;
 
+use Contenir\Commerce\Exception\ConfigurationException;
 use Contenir\Commerce\Exception\InvalidArgumentException;
 use Contenir\Commerce\Exception\InvalidTransitionException;
 use Contenir\Commerce\Exception\ItemUnavailableException;
@@ -73,6 +74,7 @@ final readonly class OrderManager
      *
      * @throws OrderNotFoundException When no order has this checkout session.
      * @throws PaymentFailedException
+     * @throws ConfigurationException When the order repository has no adapter.
      * @throws DbModelException
      * @throws Throwable Database and payment errors, after rolling back.
      */
