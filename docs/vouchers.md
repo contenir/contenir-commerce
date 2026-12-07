@@ -63,13 +63,15 @@ the voucher changes or is deleted). Creating the order does **not** use the vouc
 
 `beginCheckout()` sends the discount to the payment provider as `CheckoutRequest::$discount` (a
 `Payment\CheckoutDiscount` labelled with the code), so the payment comes to the order's total. `StripeGateway` creates
-a one-off amount-off coupon for the session (see [payments](payments.md)).
+a one-off amount-off coupon for the session (see [payments](payments.md)). `DirectChargeService::chargeOrder()`
+charges the order's total, which already has the discount taken off.
 
 ## Used up when the payment completes
 
-`CompletionService` uses the voucher once, in the transaction that claims the order's stock and marks it paid, so a
-declined or abandoned payment never wastes it, and a payment that loses the race for an item and is refunded returns
-it. `VoucherRepository::redeemFor()` decides with conditional updates, so it is safe under concurrency on SQLite,
+The voucher is used once, in the transaction that claims the order's stock and marks it paid, on both payment paths:
+`CompletionService` for hosted checkout, and `DirectChargeService` once the provider approves the charge. A declined
+or abandoned payment never wastes it, and a payment that loses the race for an item and is refunded returns it. Both
+report a lost voucher as `CompletionResult::$voucherLost`. `VoucherRepository::redeemFor()` decides with conditional updates, so it is safe under concurrency on SQLite,
 MySQL and PostgreSQL:
 
 | Case | Result |

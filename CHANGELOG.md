@@ -109,8 +109,8 @@ rate; and vouchers. See "After
   `AbstractOrderEntity::$discount` (`getDiscount()`), `$voucherId`, `$voucherCode` and `$voucherRedeemedAt`. **The
   `commerce_voucher` table and the `commerce_order` columns are new** (MySQL, in
   [docs/vouchers.md](docs/vouchers.md#database)).
-- A voucher is used up only when its order's payment completes, in the completion's transaction, with conditional
-  updates: of two payments racing for its last use the first takes it, and the second completes with its discount and
+- A voucher is used up only when its order's payment completes (hosted checkout's completion, or an approved direct
+  charge), in the same transaction as the stock claims, with conditional updates: of two payments racing for its last use the first takes it, and the second completes with its discount and
   `CompletionResult::$voucherLost`.
 - `CheckoutRequest::$discount` (`Payment\CheckoutDiscount`): `beginCheckout()` sends an order's discount, and
   `StripeGateway` takes it off the line items with a one-off amount-off coupon.
