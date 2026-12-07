@@ -17,8 +17,8 @@ use PhpDb\Sql\Argument;
 use PhpDb\Sql\Sql;
 
 /**
- * The adapter, needed only by claimForCharge(), must be the one the
- * EntityManager runs on, so that the claim joins its transaction.
+ * The adapter, needed by claimForCharge() and markPaid(), must be the one
+ * the EntityManager runs on, so that their updates join its transaction.
  *
  * @extends Repository<AbstractOrderEntity>
  *
@@ -98,6 +98,38 @@ final class OrderRepository extends Repository
     public function findOneByOrderRef(string $orderRef): ?AbstractOrderEntity
     {
         return $this->findOneBy(['orderRef' => $orderRef]);
+    }
+
+    /**
+     * Moves an order to paid if, and only if, it is still pending, in one
+     * conditional UPDATE whose affected-row count says whether this call
+     * did. Run inside the EntityManager's transaction, before anything else
+     * the completion writes: the database holds the row until the
+     * transaction ends, so of two completions of the same order at once the
+     * second waits, then finds it no longer pending (or, if the first rolled
+     * back, moves it in turn). An entity of this order the EntityManager
+     * already holds is not updated.
+     *
+     * @throws ConfigurationException When the repository was built without the adapter.
+     * @throws DbModelException
+     */
+    public function markPaid(int $orderId): bool
+    {
+        $adapter = $this->adapter ?? throw ConfigurationException::missingAdapter(self::class);
+        $id      = $this->metadata->getField('orderId');
+        $status  = $this->metadata->getField('status');
+        $sql     = new Sql($adapter);
+        $mark    = $sql->update($this->metadata->getTableIdentifier())->set([
+            $status->columnName => OrderStatus::Paid->value,
+        ]);
+        $mark
+            ->where
+            ->equalTo(Argument::identifier($id->columnName), Argument::value($orderId))
+            ->equalTo(Argument::identifier($status->columnName), Argument::value(OrderStatus::Pending->value));
+
+        $result = $sql->prepareStatementForSqlObject($mark)->execute() ?? throw PersistenceException::noResult();
+
+        return 1 === $result->getAffectedRows();
     }
 
     /**

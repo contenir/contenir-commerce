@@ -51,6 +51,18 @@ final class OrderRepositoryTest extends TestCase
     }
 
     #[Test]
+    public function anOrderThatIsNotPendingOrDoesNotExistIsNotMarkedPaid(): void
+    {
+        $this->updateBehindTheManager("UPDATE commerce_order SET status = 'cancelled' WHERE order_id = 1");
+        $orders = new OrderRepository($this->em, adapter: $this->adapter);
+
+        static::assertSame(
+            [false, false, 'cancelled'],
+            [$orders->markPaid(1), $orders->markPaid(99), $this->column('commerce_order', 'status', 'order_id', 1)],
+        );
+    }
+
+    #[Test]
     public function aPendingOrderIsClaimedForAChargeOnce(): void
     {
         $claims = new OrderRepository($this->em, adapter: $this->adapter);
@@ -63,6 +75,17 @@ final class OrderRepositoryTest extends TestCase
                 $this->column('commerce_order', 'direct_charge_id', 'order_id', 2),
                 $this->column('commerce_order', 'status', 'order_id', 2),
             ],
+        );
+    }
+
+    #[Test]
+    public function aPendingOrderIsMarkedPaidOnce(): void
+    {
+        $orders = new OrderRepository($this->em, adapter: $this->adapter);
+
+        static::assertSame(
+            [true, false, 'paid'],
+            [$orders->markPaid(2), $orders->markPaid(2), $this->column('commerce_order', 'status', 'order_id', 2)],
         );
     }
 
@@ -216,6 +239,14 @@ final class OrderRepositoryTest extends TestCase
             [CommerceFactory::billingAddress(), true, false],
             [$order?->getBillingAddress(), $order?->newsletterOptIn, $this->repository->find(1)?->newsletterOptIn],
         );
+    }
+
+    #[Test]
+    public function markingAnOrderPaidNeedsTheAdapter(): void
+    {
+        $this->expectExceptionObject(ConfigurationException::missingAdapter(OrderRepository::class));
+
+        (new OrderRepository($this->em))->markPaid(2);
     }
 
     #[Override]

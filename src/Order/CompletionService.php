@@ -30,7 +30,11 @@ use Throwable;
  * Completion is idempotent: webhook retries and thank-you page revisits for
  * an order that is already settled change nothing, and the refunds it
  * issues carry idempotency keys, so a retry after a failure part-way
- * through never refunds twice.
+ * through never refunds twice. An order leaves pending through a
+ * conditional update, the first write of the completion's transaction, so
+ * of two completions of the same order at once (the webhook and the
+ * thank-you page) only one marks it paid, claims its stock and tells the
+ * listeners; the other reports it AlreadyCompleted.
  *
  * A voucher is used up only here, when the payment completes, in the same
  * transaction as the stock claims, with a conditional update: of two
@@ -98,7 +102,7 @@ final readonly class CompletionService
     }
 
     /**
-     * Returns whether the order's voucher was lost to other orders.
+     * Run once the order has been moved from pending in the database.
      *
      * @param list<PurchaseItem> $items
      *
@@ -112,7 +116,7 @@ final readonly class CompletionService
         CheckoutSession $session,
         array $items,
         DateTimeImmutable $now,
-    ): bool {
+    ): CompletionResult {
         $lost = $this->inventory->claim($items, $now);
         if ([] !== $lost) {
             throw ItemUnavailableException::forTitles($lost);
@@ -125,12 +129,12 @@ final readonly class CompletionService
         $order->updated               = $now;
         $this->store->save($order);
 
-        return $voucherLost;
+        return new CompletionResult($order, CompletionOutcome::Completed, voucherLost: $voucherLost);
     }
 
     /**
-     * Claims every item of the order with a conditional update and marks
-     * the order paid, in one transaction. When any claim fails (another
+     * Marks the order paid and claims every item of the order with a
+     * conditional update, in one transaction. When any claim fails (another
      * buyer's payment completed first), the transaction is rolled back,
      * releasing the claims that succeeded, and the payment is refunded.
      *
@@ -148,41 +152,33 @@ final readonly class CompletionService
         $now   = $this->store->now();
 
         try {
-            $voucherLost = $this->store->transactional(
+            return $this->settleOnce(
+                $order,
+                $sessionId,
                 /**
                  * @throws ItemUnavailableException When an item could not be claimed; rolls the claims back.
                  * @throws InvalidTransitionException
                  * @throws OrderNotFoundException
                  * @throws DbModelException
                  */
-                fn(): bool => $this->claimAndMarkPaid($order, $session, $items, $now),
+                fn(): CompletionResult => $this->claimAndMarkPaid($order, $session, $items, $now),
+                /**
+                 * @throws DbModelException
+                 */
+                function () use ($order, $items, $now): void {
+                    $this->inventory->refresh($items);
+                    $this->events->dispatch(new OrderStatusChanged($order, OrderStatus::Pending, $order->status, $now));
+                },
             );
         } catch (ItemUnavailableException $e) {
             return $this->settleLostClaim($order, $session, $e->getTitles(), $now);
         }
-
-        $this->inventory->refresh($items);
-        $this->dispatchMoved($order, OrderStatus::Pending, $now);
-
-        return new CompletionResult($order, CompletionOutcome::Completed, voucherLost: $voucherLost);
-    }
-
-    /**
-     * Tells the listeners an order has moved from $from to its current
-     * status at $at.
-     */
-    private function dispatchMoved(AbstractOrderEntity $order, OrderStatus $from, DateTimeImmutable $at): void
-    {
-        $this->events->dispatch(new OrderStatusChanged($order, $from, $order->status, $at));
     }
 
     /**
      * First completed payment wins: this payment arrived second for at least
      * one item, so refund it in full and close the order as paid-then-refunded.
-     *
-     * The order is re-read first: if it is no longer pending (the webhook and
-     * the thank-you page completing it at once, say), nothing is refunded
-     * here and null is returned.
+     * Run once the order has been moved from pending in the database.
      *
      * @param list<string> $lost
      *
@@ -195,12 +191,7 @@ final readonly class CompletionService
         CheckoutSession $session,
         array $lost,
         DateTimeImmutable $now,
-    ): ?CompletionResult {
-        $this->store->refresh($order);
-        if (OrderStatus::Pending !== $order->status) {
-            return null;
-        }
-
+    ): CompletionResult {
         $order->stripePaymentIntentId = $session->paymentIntentId;
         $this->refunder->refundInFull($order, 'race');
 
@@ -250,9 +241,7 @@ final readonly class CompletionService
 
     /**
      * Refunds a payment that lost the race for an item, in its own
-     * transaction, and tells the listeners once it has committed. An order
-     * that was settled meanwhile is handled as any settled order, outside
-     * that transaction, so that no event is dispatched before its commit.
+     * transaction, and tells the listeners once it has committed.
      *
      * @param list<string> $lost
      *
@@ -264,20 +253,56 @@ final readonly class CompletionService
         array $lost,
         DateTimeImmutable $now,
     ): CompletionResult {
-        $result = $this->store->transactional(
+        return $this->settleOnce(
+            $order,
+            $session->id,
             /**
              * @throws PaymentFailedException
              * @throws InvalidTransitionException
              * @throws DbModelException
              */
-            fn(): ?CompletionResult => $this->refundRace($order, $session, $lost, $now),
+            fn(): CompletionResult => $this->refundRace($order, $session, $lost, $now),
+            function () use ($order, $now): void {
+                $this->events->dispatch(new OrderStatusChanged($order, OrderStatus::Pending, $order->status, $now));
+                $this->events->dispatch(new RefundRecorded($order, $order->getTotal(), full: true, at: $now));
+            },
+        );
+    }
+
+    /**
+     * Moves the order from pending to paid in the database and runs $work,
+     * in one transaction, then $then once it has committed. When the order
+     * is no longer pending (another completion of it got there first),
+     * nothing is written: the order is re-read and settled as any settled
+     * order, outside the transaction, so that no event is dispatched before
+     * its commit.
+     *
+     * @param callable(): CompletionResult $work
+     * @param callable(): void $then
+     *
+     * @throws PaymentFailedException
+     * @throws DbModelException
+     * @throws Throwable Whatever $work throws, after rolling back.
+     */
+    private function settleOnce(
+        AbstractOrderEntity $order,
+        string $sessionId,
+        callable $work,
+        callable $then,
+    ): CompletionResult {
+        $result = $this->store->transactional(
+            /**
+             * @throws Throwable
+             */
+            fn(): ?CompletionResult => $this->store->markPaid($order) ? $work() : null,
         );
         if (null === $result) {
-            return $this->settleSettled($order, $session->id);
+            $this->store->refresh($order);
+
+            return $this->settleSettled($order, $sessionId);
         }
 
-        $this->dispatchMoved($order, OrderStatus::Pending, $now);
-        $this->events->dispatch(new RefundRecorded($order, $order->getTotal(), full: true, at: $now));
+        $then();
 
         return $result;
     }

@@ -130,9 +130,18 @@ rate; vouchers; and the billing address and newsletter opt-in. See "After
   what is left.
 - `refundOrder()` rejects an amount larger than what is left to refund with `InvalidArgumentException`, before the
   gateway is called.
+- Completing the same checkout twice at once (Stripe's webhook and the thank-you page, say) marks the order paid,
+  takes its stock and dispatches `OrderStatusChanged` once: the second completion reports `AlreadyCompleted`. Before,
+  an order whose variants' stock was untracked, or had units to spare, was marked paid twice, its stock taken twice and
+  the event dispatched twice, so a listener that emails the buyer sent two confirmations. A completion now moves the
+  order from `pending` with a conditional update (`OrderRepository::markPaid()`), the first write of its
+  transaction. An order cancelled while its payment completed is refunded and stays cancelled, without taking stock.
 
 ### Changed
 
+- **Breaking:** `CompletionService` needs `OrderRepository` built with the database adapter the `EntityManager`
+  runs on, as `DirectChargeService` already did; `RepositoryFactory` passes it. Built without it, completing a
+  checkout throws `ConfigurationException`.
 - **Breaking:** cancelling a `paid` (or the new `processing`) order refunds what is left of it through the gateway,
   and records `refundedAmount` at the total and `refundedAt`; a refund that fails leaves the order as it was. Before,
   a paid order was cancelled and the payment kept. Cancelling an `awaiting_pickup` order is unchanged.

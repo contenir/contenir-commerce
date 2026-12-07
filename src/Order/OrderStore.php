@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Contenir\Commerce\Order;
 
+use Contenir\Commerce\Exception\ConfigurationException;
 use Contenir\Commerce\Exception\InvalidArgumentException;
 use Contenir\Commerce\Exception\OrderNotFoundException;
 use Contenir\Commerce\Model\Entity\AbstractOrderEntity;
@@ -22,6 +23,8 @@ use function array_map;
  * Persistence and time for the order services: the EntityManager, the
  * order and line repositories, and the clock every recorded time comes
  * from.
+ *
+ * @mago-expect lint:too-many-methods One method per persistence step the order services take.
  *
  * @internal
  */
@@ -63,6 +66,19 @@ final readonly class OrderStore
     public function findByCheckoutSession(string $sessionId): ?AbstractOrderEntity
     {
         return $this->orders->findOneByCheckoutSessionId($sessionId);
+    }
+
+    /**
+     * Moves the order to paid in the database if it is still pending,
+     * returning whether this call did. See OrderRepository::markPaid().
+     *
+     * @throws OrderNotFoundException When the order has not been saved.
+     * @throws ConfigurationException When the order repository has no adapter.
+     * @throws DbModelException
+     */
+    public function markPaid(AbstractOrderEntity $order): bool
+    {
+        return $this->orders->markPaid($order->getId());
     }
 
     public function newLine(): AbstractOrderItemEntity

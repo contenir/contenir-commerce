@@ -211,7 +211,9 @@ Sites on Stripe's hosted checkout change nothing in their code, but:
   ```
 
 - **Constructing `OrderRepository` yourself.** It takes the database adapter the `EntityManager` runs on as an
-  optional third argument, which `DirectChargeService` needs; `RepositoryFactory` passes it.
+  optional third argument, which `DirectChargeService` and `CompletionService` need (completion moves the order from
+  `pending` with a conditional update, so that two completions of one order cannot both mark it paid);
+  `RepositoryFactory` passes it.
 
 ### The tax rate of an order
 
