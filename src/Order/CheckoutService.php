@@ -131,6 +131,9 @@ final readonly class CheckoutService
      * the order records it with the voucher and its code. The voucher is
      * not used up here, but when the order's payment completes.
      *
+     * The customer's billing address, when they gave one, and their
+     * newsletter opt-in are recorded on the order.
+     *
      * @param list<PurchaseItem> $items
      *
      * @throws ItemUnavailableException When an item has sold out or been unlisted since it was carted.
@@ -220,6 +223,12 @@ final readonly class CheckoutService
         if (null !== $deliveryAddress) {
             $order->setDeliveryAddress($deliveryAddress);
         }
+
+        if (null !== $customer->billingAddress) {
+            $order->setBillingAddress($customer->billingAddress);
+        }
+
+        $order->newsletterOptIn = $customer->newsletterOptIn;
 
         $this->store->save($order);
 

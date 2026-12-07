@@ -192,6 +192,76 @@ final class CheckoutServiceTest extends TestCase
     }
 
     #[Test]
+    public function anOrderPaidThroughHostedCheckoutKeepsTheBuyersBillingAddressAndNewsletterOptIn(): void
+    {
+        $order = $this->checkout->createPendingOrder($this->items(), CommerceFactory::billedCustomer());
+        $this->checkout->beginCheckout($order, 'https://example.test/thanks', 'https://example.test/cart');
+        $this->gateway->completeSession('cs_fake_1', 'pi_fake_1');
+
+        $this->completion->completeFromCheckoutSession('cs_fake_1');
+
+        static::assertSame(
+            ['status' => 'paid', 'billing_name' => 'Accounts', 'billing_country' => 'AU', 'newsletter_opt_in' => 1],
+            $this->orderRow(['status', 'billing_name', 'billing_country', 'newsletter_opt_in']),
+        );
+    }
+
+    #[Test]
+    public function anOrderRecordsTheBuyersBillingAddressAndNewsletterOptIn(): void
+    {
+        $order = $this->checkout->createPendingOrder($this->items(), CommerceFactory::billedCustomer());
+
+        static::assertEquals(
+            [
+                [
+                    'billing_name'      => 'Accounts',
+                    'billing_address_1' => '2 Example Road',
+                    'billing_address_2' => 'Level 3',
+                    'billing_suburb'    => 'Carlton',
+                    'billing_state'     => 'VIC',
+                    'billing_postcode'  => '3053',
+                    'billing_country'   => 'AU',
+                    'newsletter_opt_in' => 1,
+                ],
+                CommerceFactory::billingAddress(),
+                true,
+            ],
+            [
+                $this->orderRow([
+                    'billing_name',
+                    'billing_address_1',
+                    'billing_address_2',
+                    'billing_suburb',
+                    'billing_state',
+                    'billing_postcode',
+                    'billing_country',
+                    'newsletter_opt_in',
+                ]),
+                $order->getBillingAddress(),
+                $order->newsletterOptIn,
+            ],
+        );
+    }
+
+    #[Test]
+    public function anOrderWithAVoucherRecordsTheBuyersBillingAddressAndNewsletterOptIn(): void
+    {
+        $this->insert('commerce_voucher', ['code' => 'WINTER', 'discount_value' => 4_000]);
+
+        $this->checkout->createPendingOrder($this->items(), CommerceFactory::billedCustomer(), voucherCode: 'WINTER');
+
+        static::assertSame(
+            [
+                'voucher_code'      => 'WINTER',
+                'billing_name'      => 'Accounts',
+                'billing_country'   => 'AU',
+                'newsletter_opt_in' => 1,
+            ],
+            $this->orderRow(['voucher_code', 'billing_name', 'billing_country', 'newsletter_opt_in']),
+        );
+    }
+
+    #[Test]
     public function anOrderWithAVoucherSendsItsDiscountLabelledWithTheCode(): void
     {
         $this->insert('commerce_voucher', ['code' => 'WINTER', 'discount_value' => 4_000]);
@@ -209,6 +279,17 @@ final class CheckoutServiceTest extends TestCase
                 $this->gateway->checkoutRequests[0]->discount?->label,
                 $this->gateway->checkoutRequests[0]->discount?->amount->amount,
             ],
+        );
+    }
+
+    #[Test]
+    public function anOrderWithoutABillingAddressRecordsNoneAndNoNewsletterOptIn(): void
+    {
+        $this->checkout->createPendingOrder($this->items(), CommerceFactory::customer());
+
+        static::assertSame(
+            ['billing_name' => null, 'billing_country' => null, 'newsletter_opt_in' => 0],
+            $this->orderRow(['billing_name', 'billing_country', 'newsletter_opt_in']),
         );
     }
 

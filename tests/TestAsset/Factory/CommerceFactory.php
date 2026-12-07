@@ -10,6 +10,7 @@ use Contenir\Commerce\Model\Entity\ItemEntity;
 use Contenir\Commerce\Model\Entity\ItemVariantEntity;
 use Contenir\Commerce\Model\Entity\VoucherEntity;
 use Contenir\Commerce\Money\Money;
+use Contenir\Commerce\Order\BillingAddress;
 use Contenir\Commerce\Order\CustomerDetails;
 use Contenir\Commerce\Order\DeliveryAddress;
 use Contenir\Commerce\Order\PurchaseItem;
@@ -20,6 +21,32 @@ use DateTimeImmutable;
  */
 final class CommerceFactory
 {
+    /**
+     * A buyer who pays from another address and asked for the newsletter.
+     */
+    public static function billedCustomer(): CustomerDetails
+    {
+        return new CustomerDetails(
+            'Avery Buyer',
+            'avery@example.test',
+            billingAddress: self::billingAddress(),
+            newsletterOptIn: true,
+        );
+    }
+
+    public static function billingAddress(string $country = 'AU'): BillingAddress
+    {
+        return new BillingAddress(
+            name: 'Accounts',
+            addressLine1: '2 Example Road',
+            addressLine2: 'Level 3',
+            suburb: 'Carlton',
+            state: 'VIC',
+            postcode: '3053',
+            country: $country,
+        );
+    }
+
     public static function customer(): CustomerDetails
     {
         return new CustomerDetails('Avery Buyer', 'avery@example.test', '0400 000 000', 'Will collect Saturday');

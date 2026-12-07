@@ -30,6 +30,8 @@ The commerce domain for [Contenir](https://github.com/contenir) sites, built on
 - **tax** chosen per order by a replaceable `TaxRuleInterface`, one rate for the items and the shipping, recorded on
   the order with the tax it gives; the standard rule charges the configured rate on delivery in the home country and
   none on an export, at the same price;
+- the buyer's optional **billing address** and **newsletter opt-in**, taken with their details at checkout and
+  recorded on the order;
 - tax-inclusive **money** in integer cents (`Money`, `TaxRate`), with exact rounding at any rate;
 - the transactional **email log**;
 - **Stripe** hosted Checkout, session expiry and refunds behind `PaymentGatewayInterface`, with every Stripe error
@@ -170,7 +172,7 @@ for columns of your own, [docs/entities.md](docs/entities.md).
 | `Order\Event\RefundRecorded` | The PSR-14 event dispatched after every refund, with its amount and whether the order is now refunded in full |
 | `Event\NullEventDispatcher` | The dispatcher used when the container has no `EventDispatcherInterface` |
 | `Order\CompletionOutcome`, `Order\CompletionResult` | What completing a checkout session did |
-| `Order\PurchaseItem`, `Order\CustomerDetails`, `Order\DeliveryAddress` | Inputs to `createPendingOrder()` |
+| `Order\PurchaseItem`, `Order\CustomerDetails`, `Order\DeliveryAddress`, `Order\BillingAddress` | Inputs to `createPendingOrder()`; the buyer's details carry an optional billing address and newsletter opt-in |
 | `Order\OrderPricing`, `Order\OrderTotals` | What a set of items costs (items, shipping, total, tax), for a cart and its order alike |
 | `Cart\Cart`, `Cart\CartLine` | A buyer's cart: variants and quantities |
 | `Cart\CartEditor`, `Cart\CartLineProblem` | Changes to a cart, checked against the stored variants, and why one is refused |

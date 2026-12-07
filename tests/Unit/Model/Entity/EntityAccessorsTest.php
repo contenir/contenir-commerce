@@ -14,6 +14,7 @@ use Contenir\Commerce\Model\Entity\ShippingClassEntity;
 use Contenir\Commerce\Model\Entity\ShippingRateEntity;
 use Contenir\Commerce\Model\Entity\ShippingZoneCountryEntity;
 use Contenir\Commerce\Model\Entity\ShippingZoneEntity;
+use Contenir\Commerce\Order\BillingAddress;
 use Contenir\Commerce\Order\DeliveryAddress;
 use Contenir\Commerce\Tests\TestAsset\Factory\CommerceFactory;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -47,6 +48,17 @@ final class EntityAccessorsTest extends TestCase
             'one short'               => [3, 4, false],
             'sold out'                => [0, 1, false],
         ];
+    }
+
+    #[Test]
+    public function aNewOrderHasNoBillingAddressAndNoNewsletterOptIn(): void
+    {
+        $order = new OrderEntity();
+
+        static::assertSame(
+            [null, null, false],
+            [$order->billingCountry, $order->getBillingAddress(), $order->newsletterOptIn],
+        );
     }
 
     #[DataProvider('listingProvider')]
@@ -100,12 +112,43 @@ final class EntityAccessorsTest extends TestCase
     }
 
     #[Test]
+    public function anOrderReturnsTheBillingAddressItWasGiven(): void
+    {
+        $order = new OrderEntity();
+        $order->setBillingAddress(CommerceFactory::billingAddress('NZ'));
+
+        static::assertEquals(CommerceFactory::billingAddress('NZ'), $order->getBillingAddress());
+    }
+
+    #[Test]
     public function anOrderReturnsTheDeliveryAddressItWasGiven(): void
     {
         $order = new OrderEntity();
         $order->setDeliveryAddress(CommerceFactory::deliveryAddress('NZ'));
 
         static::assertEquals(CommerceFactory::deliveryAddress('NZ'), $order->getDeliveryAddress());
+    }
+
+    #[Test]
+    public function anOrderStoresTheBillingAddressInItsColumns(): void
+    {
+        $order = new OrderEntity();
+        $order->setBillingAddress(
+            new BillingAddress('Accounts', '1 Queen St', null, 'Auckland', null, '1010', 'nz'),
+        );
+
+        static::assertSame(
+            ['Accounts', '1 Queen St', null, 'Auckland', null, '1010', 'NZ'],
+            [
+                $order->billingName,
+                $order->billingAddress1,
+                $order->billingAddress2,
+                $order->billingSuburb,
+                $order->billingState,
+                $order->billingPostcode,
+                $order->billingCountry,
+            ],
+        );
     }
 
     #[Test]
@@ -128,6 +171,17 @@ final class EntityAccessorsTest extends TestCase
                 $order->deliveryCountry,
             ],
         );
+    }
+
+    #[Test]
+    public function anOrderWithoutABillingCountryHasNoBillingAddress(): void
+    {
+        $order                  = new OrderEntity();
+        $order->billingName     = 'Accounts';
+        $order->billingAddress1 = '2 Example Road';
+        $order->billingSuburb   = 'Carlton';
+
+        static::assertNull($order->getBillingAddress());
     }
 
     #[Test]

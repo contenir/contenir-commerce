@@ -81,6 +81,17 @@ final class CartCheckoutTest extends TestCase
     }
 
     #[Test]
+    public function theOrderRecordsTheBuyersBillingAddressAndNewsletterOptIn(): void
+    {
+        $order = $this->cartCheckout->createPendingOrder(Cart::empty()->add(1, 1), CommerceFactory::billedCustomer());
+
+        static::assertSame(
+            ['billing_name' => 'Accounts', 'billing_country' => 'AU', 'newsletter_opt_in' => 1],
+            $this->orderRow(['billing_name', 'billing_country', 'newsletter_opt_in'], (int) $order->getId()),
+        );
+    }
+
+    #[Test]
     public function theOrderRecordsTheDiscountThePricedCartShows(): void
     {
         $this->seedRateTable();
