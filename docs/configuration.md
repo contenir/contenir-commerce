@@ -35,7 +35,8 @@ The `EntityManager` comes from contenir-db-model's `ConfigProvider` or module, c
 `contenir_db_model` (the adapter service, the metadata cache). `ItemVariantRepository` also takes that adapter service
 (`contenir_db_model.adapter`, `PhpDb\Adapter\AdapterInterface` by default) and contenir-db-model's `TypeRegistry`
 service, so that its atomic claim runs on the EntityManager's connection, inside its transactions; `OrderRepository`
-takes the same adapter for the conditional updates that guard a direct charge and a completion, and `VoucherRepository` the adapter and the
+takes the same adapter for the conditional updates that guard a direct charge and a completion (and the `TypeRegistry`
+for the time a cancelled order's refund records), and `VoucherRepository` the adapter and the
 `TypeRegistry` for its atomic redemption. Entities are not
 container services.
 

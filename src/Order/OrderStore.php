@@ -69,6 +69,20 @@ final readonly class OrderStore
     }
 
     /**
+     * Records the refund of a cancelled order in the database if it has
+     * none yet, returning whether this call did. See
+     * OrderRepository::markCancelledRefunded().
+     *
+     * @throws OrderNotFoundException When the order has not been saved.
+     * @throws ConfigurationException When the order repository has no adapter.
+     * @throws DbModelException
+     */
+    public function markCancelledRefunded(AbstractOrderEntity $order, DateTimeImmutable $at): bool
+    {
+        return $this->orders->markCancelledRefunded($order->getId(), $at);
+    }
+
+    /**
      * Moves the order to paid in the database if it is still pending,
      * returning whether this call did. See OrderRepository::markPaid().
      *

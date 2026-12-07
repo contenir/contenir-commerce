@@ -12,13 +12,18 @@ use Contenir\Db\Model\EntityManager;
 use Contenir\Db\Model\Exception\ExceptionInterface as DbModelException;
 use Contenir\Db\Model\Exception\PersistenceException;
 use Contenir\Db\Model\Repository;
+use Contenir\Db\Model\Type\TypeRegistry;
+use DateTimeImmutable;
 use PhpDb\Adapter\AdapterInterface;
 use PhpDb\Sql\Argument;
 use PhpDb\Sql\Sql;
 
 /**
- * The adapter, needed by claimForCharge() and markPaid(), must be the one
- * the EntityManager runs on, so that their updates join its transaction.
+ * The adapter, needed by claimForCharge(), markPaid() and
+ * markCancelledRefunded(), must be the one the EntityManager runs on, so
+ * that their updates join its transaction. The type registry converts the
+ * time markCancelledRefunded() writes; without one, contenir-db-model's
+ * defaults are used.
  *
  * @extends Repository<AbstractOrderEntity>
  *
@@ -35,6 +40,7 @@ final class OrderRepository extends Repository
         EntityManager $em,
         string $entityClass = OrderEntity::class,
         private readonly ?AdapterInterface $adapter = null,
+        private readonly ?TypeRegistry $types = null,
     ) {
         parent::__construct($em, $entityClass);
     }
@@ -98,6 +104,41 @@ final class OrderRepository extends Repository
     public function findOneByOrderRef(string $orderRef): ?AbstractOrderEntity
     {
         return $this->findOneBy(['orderRef' => $orderRef]);
+    }
+
+    /**
+     * Records that a cancelled order's late payment has been refunded, by
+     * setting its refundedAt if, and only if, the order is cancelled and not
+     * yet refunded, in one conditional UPDATE whose affected-row count says
+     * whether this call did. Run inside the EntityManager's transaction,
+     * before the refund: of two completions of the same cancelled order at
+     * once the second waits, then finds it refunded (or, if the first rolled
+     * back, records it in turn). An entity of this order the EntityManager
+     * already holds is not updated.
+     *
+     * @throws ConfigurationException When the repository was built without the adapter.
+     * @throws DbModelException
+     */
+    public function markCancelledRefunded(int $orderId, DateTimeImmutable $at): bool
+    {
+        $adapter  = $this->adapter ?? throw ConfigurationException::missingAdapter(self::class);
+        $types    = $this->types ?? TypeRegistry::withDefaults();
+        $id       = $this->metadata->getField('orderId');
+        $status   = $this->metadata->getField('status');
+        $refunded = $this->metadata->getField('refundedAt');
+        $sql      = new Sql($adapter);
+        $mark     = $sql->update($this->metadata->getTableIdentifier())->set([
+            $refunded->columnName => $types->toDatabase($refunded, $at),
+        ]);
+        $mark
+            ->where
+            ->equalTo(Argument::identifier($id->columnName), Argument::value($orderId))
+            ->equalTo(Argument::identifier($status->columnName), Argument::value(OrderStatus::Cancelled->value))
+            ->isNull(Argument::identifier($refunded->columnName));
+
+        $result = $sql->prepareStatementForSqlObject($mark)->execute() ?? throw PersistenceException::noResult();
+
+        return 1 === $result->getAffectedRows();
     }
 
     /**

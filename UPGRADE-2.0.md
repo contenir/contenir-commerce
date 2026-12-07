@@ -213,7 +213,8 @@ Sites on Stripe's hosted checkout change nothing in their code, but:
 - **Constructing `OrderRepository` yourself.** It takes the database adapter the `EntityManager` runs on as an
   optional third argument, which `DirectChargeService` and `CompletionService` need (completion moves the order from
   `pending` with a conditional update, so that two completions of one order cannot both mark it paid);
-  `RepositoryFactory` passes it.
+  `RepositoryFactory` passes it. An optional fourth argument takes contenir-db-model's `TypeRegistry`, for the time
+  a cancelled order's refund records; without it the registry's defaults are used.
 
 ### The tax rate of an order
 

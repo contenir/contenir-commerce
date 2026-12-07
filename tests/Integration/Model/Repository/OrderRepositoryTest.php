@@ -11,6 +11,8 @@ use Contenir\Commerce\Model\Repository\OrderRepository;
 use Contenir\Commerce\Order\OrderStatus;
 use Contenir\Commerce\Tests\TestAsset\Factory\CommerceFactory;
 use Contenir\Commerce\Tests\Trait\SqliteDatabaseTrait;
+use Contenir\Db\Model\Type\DateTimeType;
+use Contenir\Db\Model\Type\TypeRegistry;
 use DateTimeImmutable;
 use Override;
 use PHPUnit\Framework\Attributes\Group;
@@ -28,11 +30,57 @@ final class OrderRepositoryTest extends TestCase
     private OrderRepository $repository;
 
     #[Test]
+    public function aCancelledOrderIsMarkedRefundedOnce(): void
+    {
+        $this->updateBehindTheManager("UPDATE commerce_order SET status = 'cancelled' WHERE order_id = 2");
+        $orders = new OrderRepository($this->em, adapter: $this->adapter);
+
+        static::assertSame(
+            [true, false, '2026-08-20 10:00:00'],
+            [
+                $orders->markCancelledRefunded(2, new DateTimeImmutable('2026-08-20 10:00:00')),
+                $orders->markCancelledRefunded(2, new DateTimeImmutable('2026-08-20 10:05:00')),
+                $this->column('commerce_order', 'refunded_at', 'order_id', 2),
+            ],
+        );
+    }
+
+    #[Test]
+    public function aCancelledOrderIsMarkedRefundedThroughTheGivenTypes(): void
+    {
+        $this->updateBehindTheManager("UPDATE commerce_order SET status = 'cancelled' WHERE order_id = 2");
+        $types = new TypeRegistry(['datetime' => new DateTimeType('Y-m-d')]);
+
+        (new OrderRepository($this->em, adapter: $this->adapter, types: $types))->markCancelledRefunded(
+            2,
+            new DateTimeImmutable('2026-08-20 10:00:00'),
+        );
+
+        static::assertSame('2026-08-20', $this->column('commerce_order', 'refunded_at', 'order_id', 2));
+    }
+
+    #[Test]
     public function aClaimForChargeNeedsTheAdapter(): void
     {
         $this->expectExceptionObject(ConfigurationException::missingAdapter(OrderRepository::class));
 
         (new OrderRepository($this->em))->claimForCharge(2, 'attempt-1');
+    }
+
+    #[Test]
+    public function anOrderThatIsNotCancelledOrDoesNotExistIsNotMarkedRefunded(): void
+    {
+        $orders = new OrderRepository($this->em, adapter: $this->adapter);
+        $at     = new DateTimeImmutable('2026-08-20 10:00:00');
+
+        static::assertSame(
+            [false, false, null],
+            [
+                $orders->markCancelledRefunded(2, $at),
+                $orders->markCancelledRefunded(99, $at),
+                $this->column('commerce_order', 'refunded_at', 'order_id', 2),
+            ],
+        );
     }
 
     #[Test]
@@ -239,6 +287,14 @@ final class OrderRepositoryTest extends TestCase
             [CommerceFactory::billingAddress(), true, false],
             [$order?->getBillingAddress(), $order?->newsletterOptIn, $this->repository->find(1)?->newsletterOptIn],
         );
+    }
+
+    #[Test]
+    public function markingACancelledOrderRefundedNeedsTheAdapter(): void
+    {
+        $this->expectExceptionObject(ConfigurationException::missingAdapter(OrderRepository::class));
+
+        (new OrderRepository($this->em))->markCancelledRefunded(2, new DateTimeImmutable('2026-08-20 10:00:00'));
     }
 
     #[Test]

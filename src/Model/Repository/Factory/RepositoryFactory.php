@@ -47,8 +47,8 @@ use Psr\Container\ContainerInterface;
  * ItemVariantRepository, OrderRepository and VoucherRepository also get the
  * database adapter the EntityManager runs on (the service named by
  * "contenir_db_model.adapter", AdapterInterface by default), for their
- * atomic claims and redemption, and ItemVariantRepository and
- * VoucherRepository contenir-db-model's TypeRegistry.
+ * atomic claims and redemption, and ItemVariantRepository, OrderRepository
+ * and VoucherRepository contenir-db-model's TypeRegistry.
  *
  * @api
  */
@@ -110,6 +110,7 @@ final class RepositoryFactory
                 $em,
                 $config->className('order_entity', AbstractOrderEntity::class, OrderEntity::class),
                 $this->adapter($container),
+                ServiceLocator::get($container, TypeRegistry::class),
             ),
             OrderItemRepository::class => new OrderItemRepository(
                 $em,
