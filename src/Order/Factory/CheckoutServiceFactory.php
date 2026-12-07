@@ -7,6 +7,7 @@ namespace Contenir\Commerce\Order\Factory;
 use Contenir\Commerce\Config\CommerceSettings;
 use Contenir\Commerce\Container\ServiceLocator;
 use Contenir\Commerce\Exception\ConfigurationException;
+use Contenir\Commerce\Model\Repository\VoucherRepository;
 use Contenir\Commerce\Order\CheckoutService;
 use Contenir\Commerce\Order\ItemInventory;
 use Contenir\Commerce\Order\OrderPricing;
@@ -36,6 +37,7 @@ final class CheckoutServiceFactory
             ServiceLocator::get($container, PaymentGatewayInterface::class),
             ServiceLocator::get($container, CommerceSettings::class),
             ServiceLocator::get($container, OrderPricing::class),
+            ServiceLocator::get($container, VoucherRepository::class),
         );
     }
 }

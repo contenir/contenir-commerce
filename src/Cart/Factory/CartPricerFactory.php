@@ -9,6 +9,7 @@ use Contenir\Commerce\Container\ServiceLocator;
 use Contenir\Commerce\Exception\ConfigurationException;
 use Contenir\Commerce\Model\Repository\ItemRepository;
 use Contenir\Commerce\Model\Repository\ItemVariantRepository;
+use Contenir\Commerce\Model\Repository\VoucherRepository;
 use Contenir\Commerce\Order\OrderPricing;
 use Psr\Container\ContainerExceptionInterface;
 use Psr\Container\ContainerInterface;
@@ -30,6 +31,7 @@ final class CartPricerFactory
             ServiceLocator::get($container, ItemRepository::class),
             ServiceLocator::get($container, ItemVariantRepository::class),
             ServiceLocator::get($container, OrderPricing::class),
+            ServiceLocator::get($container, VoucherRepository::class),
         );
     }
 }

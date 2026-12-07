@@ -6,6 +6,7 @@ namespace Contenir\Commerce\Tests\Unit\Payment;
 
 use Contenir\Commerce\Exception\PaymentFailedException;
 use Contenir\Commerce\Money\Money;
+use Contenir\Commerce\Payment\CheckoutDiscount;
 use Contenir\Commerce\Payment\CheckoutLineItem;
 use Contenir\Commerce\Payment\CheckoutRequest;
 use Contenir\Commerce\Payment\CheckoutSession;
@@ -29,6 +30,7 @@ use Stripe\StripeClient;
 use function array_filter;
 use function array_values;
 use function count;
+use function str_repeat;
 use function str_starts_with;
 
 /**
@@ -43,6 +45,18 @@ final class StripeGatewayTest extends TestCase
     private StripeGateway $gateway;
 
     private FakeStripeHttpClient $http;
+
+    /**
+     * @return array<string, array{string, array<string, mixed>}>
+     */
+    public static function couponNameProvider(): array
+    {
+        return [
+            'a code Stripe can show'        => ['WINTER', ['name' => 'WINTER']],
+            'the longest name Stripe takes' => [str_repeat('A', times: 40), ['name' => str_repeat('A', times: 40)]],
+            'too long for a coupon name'    => [str_repeat('A', times: 41), []],
+        ];
+    }
 
     /**
      * @return array<string, array{mixed, ?string}>
@@ -106,6 +120,66 @@ final class StripeGatewayTest extends TestCase
                 'Unable to expire Stripe checkout session',
             ],
         ];
+    }
+
+    #[Test]
+    public function aCouponStripeRefusesFailsTheCheckoutBeforeASessionIsCreated(): void
+    {
+        $this->http->queueResponse(['error' => [
+            'message' => 'Invalid currency',
+            'type'    => 'invalid_request_error',
+        ]], 400);
+
+        try {
+            $this->gateway->createCheckoutSession(new CheckoutRequest(
+                [new CheckoutLineItem('Tote bag', Money::fromCents(3_500))],
+                'https://example.test/thanks',
+                'https://example.test/cart',
+                discount: new CheckoutDiscount('WINTER', Money::fromCents(500)),
+            ));
+            static::fail('Expected PaymentFailedException');
+        } catch (PaymentFailedException $e) {
+            static::assertSame(
+                ['Unable to create Stripe coupon', 1],
+                [$e->getMessage(), count($this->http->requests)],
+            );
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $name
+     */
+    #[DataProvider('couponNameProvider')]
+    #[Test]
+    public function aDiscountIsSentAsAOneOffCouponForTheSession(string $label, array $name): void
+    {
+        $this->http->queueResponse(['id' => 'co_test_1', 'object' => 'coupon']);
+        $this->queueSession(['status' => 'open']);
+        $gateway = new StripeGateway(
+            new StripeClient('sk_test_fake'),
+            new FixedClock(new DateTimeImmutable('2026-08-20T10:00:00+10:00')),
+            'NZD',
+        );
+
+        $gateway->createCheckoutSession(new CheckoutRequest(
+            [new CheckoutLineItem('Tote bag', Money::fromCents(3_500))],
+            'https://example.test/thanks',
+            'https://example.test/cart',
+            discount: new CheckoutDiscount($label, Money::fromCents(500)),
+        ));
+
+        static::assertSame(
+            [
+                'https://api.stripe.com/v1/coupons',
+                ['amount_off' => 500, 'currency' => 'nzd', 'duration' => 'once', 'max_redemptions' => 1, ...$name],
+                [['coupon' => 'co_test_1']],
+            ],
+            [
+                $this->http->requests[0]['url'],
+                $this->http->requests[0]['params'],
+                $this->http->requests[1]['params']['discounts'],
+            ],
+        );
     }
 
     #[Test]

@@ -41,6 +41,11 @@ use function sprintf;
  * reports the order already completed. Once the order is paid and saved,
  * OrderStatusChanged is dispatched, as for hosted checkout.
  *
+ * The order's voucher, if any, is used up once the charge is approved, in
+ * the same transaction, exactly as on hosted checkout's completion: a
+ * declined card leaves it unused, and a voucher used up by other orders
+ * first leaves the charge made with its discount, reported as voucherLost.
+ *
  * The card is passed straight to the gateway: nothing of it is stored on
  * the order, in an event or in an exception.
  *
@@ -113,9 +118,9 @@ final readonly class DirectChargeService
             $order->customerEmail,
             [...$metadata, 'order_ref' => $order->orderRef, 'order_id' => (string) $order->getId()],
         );
-        $items   = $this->store->purchaseItemsFor($order);
-        $now     = $this->store->now();
-        $charged = $this->store->transactional(
+        $items       = $this->store->purchaseItemsFor($order);
+        $now         = $this->store->now();
+        $voucherLost = $this->store->transactional(
             /**
              * @throws PaymentDeclinedException
              * @throws PaymentFailedException
@@ -126,22 +131,23 @@ final readonly class DirectChargeService
              * @throws InvalidArgumentException
              * @throws DbModelException
              */
-            fn(): bool => $this->claimAndCharge($order, $request, $items, $now),
+            fn(): ?bool => $this->claimAndCharge($order, $request, $items, $now),
         );
-        if (! $charged) {
+        if (null === $voucherLost) {
             return $this->notCharged($order);
         }
 
         $this->inventory->refresh($items);
         $this->events->dispatch(new OrderStatusChanged($order, OrderStatus::Pending, $order->status, $now));
 
-        return new CompletionResult($order, CompletionOutcome::Completed);
+        return new CompletionResult($order, CompletionOutcome::Completed, voucherLost: $voucherLost);
     }
 
     /**
-     * Claims the order and its items, charges the card and marks the order
-     * paid. Returns false, having done nothing, when the order is no longer
-     * pending.
+     * Claims the order and its items, charges the card, uses the order's
+     * voucher and marks the order paid. Returns whether the voucher was
+     * lost to other orders, or null, having done nothing, when the order is
+     * no longer pending.
      *
      * @param list<PurchaseItem> $items
      *
@@ -160,9 +166,9 @@ final readonly class DirectChargeService
         DirectChargeRequest $request,
         array $items,
         DateTimeImmutable $now,
-    ): bool {
+    ): ?bool {
         if (! $this->orders->claimForCharge($order->getId(), $request->idempotencyKey)) {
-            return false;
+            return null;
         }
 
         $this->inventory->assertAvailable($items);
@@ -171,7 +177,8 @@ final readonly class DirectChargeService
             throw ItemUnavailableException::forTitles($lost);
         }
 
-        $charge = $this->gateway->charge($request);
+        $charge      = $this->gateway->charge($request);
+        $voucherLost = $this->inventory->redeemVoucher($order, $now);
 
         $order->directChargeId = $charge->id;
         $order->status         = $order->status->transitionTo(OrderStatus::Paid);
@@ -179,7 +186,7 @@ final readonly class DirectChargeService
         $order->updated        = $now;
         $this->store->save($order);
 
-        return true;
+        return $voucherLost;
     }
 
     /**

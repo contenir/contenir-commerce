@@ -9,6 +9,7 @@ use Contenir\Commerce\Exception\ItemUnavailableException;
 use Contenir\Commerce\Exception\OverflowException;
 use Contenir\Commerce\Exception\PurchaseItemMismatchException;
 use Contenir\Commerce\Exception\UnshippableException;
+use Contenir\Commerce\Exception\VoucherRejectedException;
 use Contenir\Commerce\Model\Entity\AbstractOrderEntity;
 use Contenir\Commerce\Order\CheckoutService;
 use Contenir\Commerce\Order\CustomerDetails;
@@ -41,6 +42,7 @@ final readonly class CartCheckout
     /**
      * @throws ItemUnavailableException When a line can no longer be bought, or its variant or item is gone.
      * @throws UnshippableException When an item cannot be shipped to the delivery address.
+     * @throws VoucherRejectedException When the voucher code cannot be used for the cart.
      * @throws PurchaseItemMismatchException Never in practice: the lines are built from the stored rows.
      * @throws InvalidArgumentException When the cart is empty.
      * @throws OverflowException When the total exceeds the integer range of cents.
@@ -51,6 +53,7 @@ final readonly class CartCheckout
         Cart $cart,
         CustomerDetails $customer,
         ?DeliveryAddress $deliveryAddress = null,
+        ?string $voucherCode = null,
     ): AbstractOrderEntity {
         $priced = $this->pricer->price($cart);
         $gone   = [];
@@ -70,6 +73,7 @@ final readonly class CartCheckout
             array_map(static fn(PricedLine $line): PurchaseItem => $line->toPurchaseItem(), $priced->lines),
             $customer,
             $deliveryAddress,
+            $voucherCode,
         );
     }
 }

@@ -14,6 +14,7 @@ use Contenir\Commerce\Order\Event\RefundRecorded;
 use Contenir\Commerce\Order\ItemInventory;
 use Contenir\Commerce\Order\Refunder;
 use Contenir\Commerce\Tests\TestAsset\Event\ThrowingEventDispatcher;
+use Contenir\Commerce\Tests\TestAsset\Factory\CommerceFactory;
 use Contenir\Commerce\Tests\TestAsset\Payment\FakePaymentGateway;
 use Contenir\Commerce\Tests\Trait\OrderServicesTrait;
 use Override;
@@ -145,7 +146,7 @@ final class CompletionServiceTest extends TestCase
         $order      = $this->checkedOutOrder();
         $completion = new CompletionService(
             $this->store(),
-            new ItemInventory(new ItemRepository($this->em), $this->variants),
+            new ItemInventory(new ItemRepository($this->em), $this->variants, $this->vouchers),
             new Refunder($this->gateway),
             $this->gateway,
             new ThrowingEventDispatcher(),
@@ -258,6 +259,31 @@ final class CompletionServiceTest extends TestCase
     }
 
     #[Test]
+    public function aPaymentThatLosesTheRaceForAnItemLeavesItsVoucherUnused(): void
+    {
+        $this->insert('commerce_voucher', ['code' => 'WINTER', 'discount_value' => 2_000, 'usage_limit' => 1]);
+        $order = $this->checkout->createPendingOrder(
+            $this->items(),
+            CommerceFactory::customer(),
+            voucherCode: 'WINTER',
+        );
+        $this->checkout->beginCheckout($order, 'https://example.test/thanks', 'https://example.test/cart');
+        $this->updateBehindTheManager('UPDATE item_variant SET stock = 0 WHERE item_variant_id = 2');
+        $this->gateway->completeSession('cs_fake_1', 'pi_fake_1');
+
+        $result = $this->completion->completeFromCheckoutSession('cs_fake_1');
+
+        static::assertSame(
+            [CompletionOutcome::RefundedRace, 0, null],
+            [
+                $result->outcome,
+                $this->column('commerce_voucher', 'times_used', 'voucher_id', 1),
+                $this->column('commerce_order', 'voucher_redeemed_at', 'order_id', 1),
+            ],
+        );
+    }
+
+    #[Test]
     public function aPaymentThatLostTheRaceIsReportedAsOneMoveFromPendingToRefundedAndItsRefund(): void
     {
         $this->paidOrder();
@@ -273,6 +299,71 @@ final class CompletionServiceTest extends TestCase
                 'refund 185000 full @ 2026-08-20 11:00:00',
             ],
             $this->events->moves(),
+        );
+    }
+
+    #[Test]
+    public function aPaymentWhoseVoucherWasUsedUpFirstStillCompletesWithItsDiscount(): void
+    {
+        $this->insert('commerce_voucher', ['code' => 'WINTER', 'discount_value' => 2_000, 'usage_limit' => 1]);
+        $first = $this->checkout->createPendingOrder(
+            [CommerceFactory::purchaseItem(1)],
+            CommerceFactory::customer(),
+            voucherCode: 'WINTER',
+        );
+        $second = $this->checkout->createPendingOrder(
+            [CommerceFactory::purchaseItem(2, 'Swan Bay Nocturne', 98_000)],
+            $this->buyer('Second Buyer'),
+            voucherCode: 'WINTER',
+        );
+        $this->checkout->beginCheckout($first, 'https://example.test/thanks', 'https://example.test/cart');
+        $this->checkout->beginCheckout($second, 'https://example.test/thanks', 'https://example.test/cart');
+        $this->gateway->completeSession('cs_fake_1', 'pi_first');
+        $this->gateway->completeSession('cs_fake_2', 'pi_second');
+        $this->completion->completeFromCheckoutSession('cs_fake_1');
+        $this->clock->moveTo('2026-08-20 10:05:00');
+
+        $result = $this->completion->completeFromCheckoutSession('cs_fake_2');
+
+        static::assertSame(
+            [
+                CompletionOutcome::Completed,
+                true,
+                [],
+                [
+                    'status'              => 'paid',
+                    'total'               => 96_000,
+                    'discount'            => 2_000,
+                    'voucher_code'        => 'WINTER',
+                    'voucher_redeemed_at' => null,
+                ],
+                1,
+            ],
+            [
+                $result->outcome,
+                $result->voucherLost,
+                $this->gateway->refunds,
+                $this->orderRow(['status', 'total', 'discount', 'voucher_code', 'voucher_redeemed_at'], 2),
+                $this->column('commerce_voucher', 'times_used', 'voucher_id', 1),
+            ],
+        );
+    }
+
+    #[Test]
+    public function aPaymentWithoutAVoucherLosesNone(): void
+    {
+        $this->checkedOutOrder();
+        $this->gateway->completeSession('cs_fake_1', 'pi_fake_1');
+
+        $result = $this->completion->completeFromCheckoutSession('cs_fake_1');
+
+        static::assertSame(
+            [CompletionOutcome::Completed, false, null],
+            [
+                $result->outcome,
+                $result->voucherLost,
+                $this->column('commerce_order', 'voucher_redeemed_at', 'order_id', 1),
+            ],
         );
     }
 
@@ -483,6 +574,39 @@ final class CompletionServiceTest extends TestCase
         static::assertSame(
             [CompletionOutcome::AlreadyCompleted, 1],
             [$this->completion->completeFromCheckoutSession('cs_fake_1')->outcome, $this->gateway->retrievals],
+        );
+    }
+
+    #[Test]
+    public function payingUsesTheOrdersVoucherAndRecordsWhen(): void
+    {
+        $this->insert('commerce_voucher', ['code' => 'WINTER', 'discount_value' => 2_000, 'usage_limit' => 1]);
+        $order = $this->checkout->createPendingOrder(
+            $this->items(),
+            CommerceFactory::customer(),
+            voucherCode: 'WINTER',
+        );
+        $this->checkout->beginCheckout($order, 'https://example.test/thanks', 'https://example.test/cart');
+        $this->gateway->completeSession('cs_fake_1', 'pi_fake_1');
+        $this->clock->moveTo('2026-08-20 10:05:00');
+
+        $result = $this->completion->completeFromCheckoutSession('cs_fake_1');
+
+        static::assertSame(
+            [
+                CompletionOutcome::Completed,
+                false,
+                ['status' => 'paid', 'voucher_redeemed_at' => '2026-08-20 10:05:00'],
+                '2026-08-20 10:05:00',
+                1,
+            ],
+            [
+                $result->outcome,
+                $result->voucherLost,
+                $this->orderRow(['status', 'voucher_redeemed_at']),
+                $order->voucherRedeemedAt?->format('Y-m-d H:i:s'),
+                $this->column('commerce_voucher', 'times_used', 'voucher_id', 1),
+            ],
         );
     }
 

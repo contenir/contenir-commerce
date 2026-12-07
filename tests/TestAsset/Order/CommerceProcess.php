@@ -11,6 +11,7 @@ use Contenir\Commerce\Model\Repository\OrderItemRepository;
 use Contenir\Commerce\Model\Repository\OrderRepository;
 use Contenir\Commerce\Model\Repository\ShippingRateRepository;
 use Contenir\Commerce\Model\Repository\ShippingZoneCountryRepository;
+use Contenir\Commerce\Model\Repository\VoucherRepository;
 use Contenir\Commerce\Money\TaxRate;
 use Contenir\Commerce\Order\CheckoutService;
 use Contenir\Commerce\Order\CompletionService;
@@ -57,7 +58,8 @@ final readonly class CommerceProcess
 
         $this->variants = new ItemVariantRepository($em, $adapter, TypeRegistry::withDefaults());
         $store          = new OrderStore($em, new OrderRepository($em), new OrderItemRepository($em), $clock);
-        $inventory      = new ItemInventory(new ItemRepository($em), $this->variants);
+        $vouchers       = new VoucherRepository($em, $adapter, TypeRegistry::withDefaults());
+        $inventory      = new ItemInventory(new ItemRepository($em), $this->variants, $vouchers);
         $this->checkout = new CheckoutService(
             $store,
             $inventory,
@@ -71,7 +73,9 @@ final readonly class CommerceProcess
                     new ShippingRateRepository($em),
                 ),
                 new HomeCountryTaxRule(TaxRate::gst()),
+                $clock,
             ),
+            $vouchers,
         );
         $this->events     = new RecordingEventDispatcher();
         $this->completion = new CompletionService(

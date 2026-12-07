@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace Contenir\Commerce\Tests\Integration\Order;
 
 use Contenir\Commerce\Config\CommerceSettings;
+use Contenir\Commerce\Discount\VoucherProblem;
 use Contenir\Commerce\Exception\InvalidArgumentException;
 use Contenir\Commerce\Exception\InvalidTransitionException;
 use Contenir\Commerce\Exception\ItemUnavailableException;
 use Contenir\Commerce\Exception\PurchaseItemMismatchException;
 use Contenir\Commerce\Exception\UnshippableException;
+use Contenir\Commerce\Exception\VoucherRejectedException;
 use Contenir\Commerce\Model\Repository\ItemRepository;
 use Contenir\Commerce\Money\Money;
 use Contenir\Commerce\Money\TaxRate;
@@ -109,6 +111,23 @@ final class CheckoutServiceTest extends TestCase
         );
     }
 
+    #[Test]
+    public function aDiscountWithoutAVoucherCodeIsSentLabelledAsADiscount(): void
+    {
+        $order           = $this->checkout->createPendingOrder($this->items(), CommerceFactory::customer());
+        $order->discount = 500;
+
+        $this->checkout->beginCheckout($order, 'https://example.test/thanks', 'https://example.test/cart');
+
+        static::assertSame(
+            ['Discount', 500],
+            [
+                $this->gateway->checkoutRequests[0]->discount?->label,
+                $this->gateway->checkoutRequests[0]->discount?->amount->amount,
+            ],
+        );
+    }
+
     #[DataProvider('mislabelledProvider')]
     #[Test]
     public function aLabelThatDiffersFromTheVariantsIsRefused(?string $label, string $message): void
@@ -173,6 +192,27 @@ final class CheckoutServiceTest extends TestCase
     }
 
     #[Test]
+    public function anOrderWithAVoucherSendsItsDiscountLabelledWithTheCode(): void
+    {
+        $this->insert('commerce_voucher', ['code' => 'WINTER', 'discount_value' => 4_000]);
+        $order = $this->checkout->createPendingOrder(
+            $this->items(),
+            CommerceFactory::customer(),
+            voucherCode: 'WINTER',
+        );
+
+        $this->checkout->beginCheckout($order, 'https://example.test/thanks', 'https://example.test/cart');
+
+        static::assertSame(
+            ['WINTER', 4_000],
+            [
+                $this->gateway->checkoutRequests[0]->discount?->label,
+                $this->gateway->checkoutRequests[0]->discount?->amount->amount,
+            ],
+        );
+    }
+
+    #[Test]
     public function anOrderWithoutADeliveryAddressIsNotShipped(): void
     {
         $this->checkout->createPendingOrder($this->items(), CommerceFactory::customer());
@@ -181,6 +221,14 @@ final class CheckoutServiceTest extends TestCase
             ['delivery_name' => null, 'delivery_country' => null, 'shipping_charge' => 0, 'total' => 283_000],
             $this->orderRow(['delivery_name', 'delivery_country', 'shipping_charge', 'total']),
         );
+    }
+
+    #[Test]
+    public function anOrderWithoutADiscountSendsNone(): void
+    {
+        $this->checkedOutOrder();
+
+        static::assertNull($this->gateway->checkoutRequests[0]->discount);
     }
 
     #[Test]
@@ -210,6 +258,20 @@ final class CheckoutServiceTest extends TestCase
             CommerceFactory::customer(),
             CommerceFactory::deliveryAddress('US'),
         );
+    }
+
+    #[Test]
+    public function anUnknownVoucherCodeWritesNothing(): void
+    {
+        try {
+            $this->checkout->createPendingOrder($this->items(), CommerceFactory::customer(), voucherCode: 'NOPE');
+            static::fail('Expected VoucherRejectedException');
+        } catch (VoucherRejectedException $e) {
+            static::assertSame(
+                [VoucherProblem::Unknown, 0],
+                [$e->getProblem(), $this->rowCount('commerce_order')],
+            );
+        }
     }
 
     #[Test]
@@ -395,6 +457,55 @@ final class CheckoutServiceTest extends TestCase
         );
 
         static::assertSame(3_920_000, $order->total);
+    }
+
+    #[Test]
+    public function aVoucherComesOffTheItemsAndTheOrderRecordsItWithoutUsingItUp(): void
+    {
+        $this->insert('commerce_voucher', ['code' => 'WINTER', 'discount_value' => 4_000, 'usage_limit' => 1]);
+
+        $this->checkout->createPendingOrder($this->items(), CommerceFactory::customer(), voucherCode: ' winter');
+
+        static::assertSame(
+            [
+                [
+                    'total'               => 279_000,
+                    'discount'            => 4_000,
+                    'gst_amount'          => 25_364,
+                    'voucher_id'          => 1,
+                    'voucher_code'        => 'WINTER',
+                    'voucher_redeemed_at' => null,
+                ],
+                0,
+            ],
+            [
+                $this->orderRow([
+                    'total',
+                    'discount',
+                    'gst_amount',
+                    'voucher_id',
+                    'voucher_code',
+                    'voucher_redeemed_at',
+                ]),
+                $this->column('commerce_voucher', 'times_used', 'voucher_id', 1),
+            ],
+        );
+    }
+
+    #[Test]
+    public function aVoucherThatCannotBeUsedWritesNothing(): void
+    {
+        $this->insert('commerce_voucher', ['code' => 'WINTER', 'discount_value' => 4_000, 'minimum_spend' => 300_000]);
+
+        try {
+            $this->checkout->createPendingOrder($this->items(), CommerceFactory::customer(), voucherCode: 'WINTER');
+            static::fail('Expected VoucherRejectedException');
+        } catch (VoucherRejectedException $e) {
+            static::assertSame(
+                [VoucherProblem::BelowMinimumSpend, 0],
+                [$e->getProblem(), $this->rowCount('commerce_order')],
+            );
+        }
     }
 
     #[Test]

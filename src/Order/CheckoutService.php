@@ -13,9 +13,12 @@ use Contenir\Commerce\Exception\OverflowException;
 use Contenir\Commerce\Exception\PaymentFailedException;
 use Contenir\Commerce\Exception\PurchaseItemMismatchException;
 use Contenir\Commerce\Exception\UnshippableException;
+use Contenir\Commerce\Exception\VoucherRejectedException;
 use Contenir\Commerce\Model\Entity\AbstractItemEntity;
 use Contenir\Commerce\Model\Entity\AbstractItemVariantEntity;
 use Contenir\Commerce\Model\Entity\AbstractOrderEntity;
+use Contenir\Commerce\Model\Repository\VoucherRepository;
+use Contenir\Commerce\Payment\CheckoutDiscount;
 use Contenir\Commerce\Payment\CheckoutLineItem;
 use Contenir\Commerce\Payment\CheckoutRequest;
 use Contenir\Commerce\Payment\CheckoutSession;
@@ -45,6 +48,7 @@ final readonly class CheckoutService
         private PaymentGatewayInterface $gateway,
         private CommerceSettings $settings,
         private OrderPricing $pricing,
+        private VoucherRepository $vouchers,
     ) {}
 
     /**
@@ -52,7 +56,9 @@ final readonly class CheckoutService
      * not started checkout yet. Each checkout attempt needs its own order,
      * so that a payment through an older session can still be matched. A
      * shipped order (one with a delivery address) sends its shipping
-     * charge as the session's shipping line, even when it is free.
+     * charge as the session's shipping line, even when it is free. An
+     * order with a discount sends it to be taken off the line items,
+     * labelled with its voucher code.
      *
      * @throws ItemUnavailableException When an item has sold out or been unlisted since the order was created.
      * @throws InvalidTransitionException When the order is not pending or checkout has already begun.
@@ -94,6 +100,9 @@ final readonly class CheckoutService
             shipping: null === $order->deliveryCountry
                 ? null
                 : new ShippingOption(ShippingOption::DEFAULT_LABEL, $order->getShippingCharge()),
+            discount: 0 === $order->discount
+                ? null
+                : new CheckoutDiscount($order->voucherCode ?? CheckoutDiscount::DEFAULT_LABEL, $order->getDiscount()),
         ));
 
         $order->stripeCheckoutSessionId = $session->id;
@@ -118,12 +127,18 @@ final readonly class CheckoutService
      * recorded as the shipping charge and included in the total and the
      * tax. Without one the order is not shipped and its charge is $0.
      *
+     * With a voucher code the voucher's discount comes off the items, and
+     * the order records it with the voucher and its code. The voucher is
+     * not used up here, but when the order's payment completes.
+     *
      * @param list<PurchaseItem> $items
      *
      * @throws ItemUnavailableException When an item has sold out or been unlisted since it was carted.
      * @throws UnshippableException When an item cannot be shipped to the delivery address.
+     * @throws VoucherRejectedException When the voucher code cannot be used for the items.
      * @throws PurchaseItemMismatchException When an item's price, title or label differs from the stored one.
-     * @throws InvalidArgumentException When there are no items or a variant appears twice.
+     * @throws InvalidArgumentException When there are no items, a variant appears twice, or a voucher's stored rules
+     *                                  are not valid.
      * @throws OverflowException When the total exceeds the integer range of cents.
      * @throws DbModelException
      * @throws Throwable Database errors, after rolling back.
@@ -132,6 +147,7 @@ final readonly class CheckoutService
         array $items,
         CustomerDetails $customer,
         ?DeliveryAddress $deliveryAddress = null,
+        ?string $voucherCode = null,
     ): AbstractOrderEntity {
         if ([] === $items) {
             throw new InvalidArgumentException('An order requires at least one item');
@@ -141,7 +157,11 @@ final readonly class CheckoutService
         $listed = $this->inventory->available($items);
         $this->itemCheck->assertListed($listed);
 
-        $totals = $this->pricing->totalsFor($items, $deliveryAddress);
+        $totals = $this->pricing->totalsFor(
+            $items,
+            $deliveryAddress,
+            null === $voucherCode ? null : $this->vouchers->getByCode($voucherCode),
+        );
 
         return $this->store->transactional(
             /**
@@ -189,6 +209,9 @@ final readonly class CheckoutService
         $order->customerNotes  = $customer->notes;
         $order->status         = OrderStatus::Pending;
         $order->shippingCharge = $totals->shipping->amount;
+        $order->discount       = $totals->discount->amount;
+        $order->voucherId      = $totals->voucher?->voucherId;
+        $order->voucherCode    = $totals->voucher?->code;
         $order->total          = $totals->total->amount;
         $order->taxRate        = $totals->taxRate->partsPerMillion;
         $order->gstAmount      = $totals->tax->amount;

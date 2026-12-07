@@ -7,7 +7,7 @@
 | Service | Built by |
 | --- | --- |
 | `ItemRepository`, `ItemVariantRepository`, `OrderRepository`, `OrderItemRepository`, `EmailLogRepository` | `Model\Repository\Factory\RepositoryFactory`, over the shared `EntityManager`, with the configured entity classes |
-| `ShippingZoneRepository`, `ShippingZoneCountryRepository`, `ShippingClassRepository`, `ShippingRateRepository` | `Model\Repository\Factory\RepositoryFactory`, over the shared `EntityManager` |
+| `ShippingZoneRepository`, `ShippingZoneCountryRepository`, `ShippingClassRepository`, `ShippingRateRepository`, `VoucherRepository` | `Model\Repository\Factory\RepositoryFactory`, over the shared `EntityManager` |
 | `ShippingRateInterface` | `Shipping\Factory\RateTableShippingFactory`: the rate table, `RateTableShipping` |
 | `OrderManager` | `Order\Factory\OrderManagerFactory`: the façade over the three services below |
 | `CheckoutService`, `CompletionService`, `FulfilmentService` | `Order\Factory\CheckoutServiceFactory`, `CompletionServiceFactory`, `FulfilmentServiceFactory` |
@@ -16,7 +16,7 @@
 | `PurchaseItemCheck` (internal) | invokable |
 | `CommerceSettings` | `Config\Factory\CommerceSettingsFactory`, from the `contenir_commerce` key |
 | `TaxRuleInterface` | `Tax\Factory\HomeCountryTaxRuleFactory`: the standard rule, `HomeCountryTaxRule`, with the configured rate and home country |
-| `OrderPricing` | `Order\Factory\OrderPricingFactory`, over `ShippingRateInterface` and `TaxRuleInterface` |
+| `OrderPricing` | `Order\Factory\OrderPricingFactory`, over `ShippingRateInterface`, `TaxRuleInterface` and the clock |
 | `CartEditor`, `CartPricer`, `CartCheckout` | `Cart\Factory\CartEditorFactory` (with `cart_max_quantity`), `CartPricerFactory`, `CartCheckoutFactory` |
 | `PaymentGatewayInterface` | `Payment\Factory\StripeGatewayFactory`: `StripeGateway`, or `UnconfiguredGateway` without a key |
 | `SystemClock` (alias `Psr\Clock\ClockInterface`) | invokable |
@@ -35,7 +35,8 @@ The `EntityManager` comes from contenir-db-model's `ConfigProvider` or module, c
 `contenir_db_model` (the adapter service, the metadata cache). `ItemVariantRepository` also takes that adapter service
 (`contenir_db_model.adapter`, `PhpDb\Adapter\AdapterInterface` by default) and contenir-db-model's `TypeRegistry`
 service, so that its atomic claim runs on the EntityManager's connection, inside its transactions; `OrderRepository`
-takes the same adapter for the claim that guards a direct charge. Entities are not
+takes the same adapter for the claim that guards a direct charge, and `VoucherRepository` the adapter and the
+`TypeRegistry` for its atomic redemption. Entities are not
 container services.
 
 Override any service in your own `dependencies` (or `service_manager`). To use your application's clock, alias
@@ -138,12 +139,12 @@ the rate and tax they were created with.
 
 ## Database
 
-The package reads and writes nine tables: `item`, `item_variant`, `commerce_order`, `commerce_order_item`,
-`email_log`, and the rate table's `shipping_zone`, `shipping_zone_country`, `shipping_class` and `shipping_rate`
-(read only when an order has a delivery address); it ships no migrations: the SQL is in
-[shipping](shipping.md#database) and [UPGRADE-2.0.md](../UPGRADE-2.0.md). Indexes on `item_variant.item_id`, `commerce_order.stripe_checkout_session_id`,
+The package reads and writes ten tables: `item`, `item_variant`, `commerce_order`, `commerce_order_item`,
+`email_log`, the rate table's `shipping_zone`, `shipping_zone_country`, `shipping_class` and `shipping_rate` (read
+only when an order has a delivery address), and `commerce_voucher`; it ships no migrations: the SQL is in
+[shipping](shipping.md#database), [vouchers](vouchers.md#database) and [UPGRADE-2.0.md](../UPGRADE-2.0.md). Indexes on `item_variant.item_id`, `commerce_order.stripe_checkout_session_id`,
 `commerce_order_item.order_id`, `shipping_zone_country.country_code` (unique) and
-`shipping_rate (shipping_class_id, shipping_zone_id)` (unique) keep the lookups the order services make fast; the claim updates `item_variant`
+`shipping_rate (shipping_class_id, shipping_zone_id)` (unique) and `commerce_voucher.code` (unique) keep the lookups the order services make fast; the claim updates `item_variant`
 by its primary key. Sites upgrading from RC2 and its gallery tables follow
 [UPGRADE-2.0.md](../UPGRADE-2.0.md#from-200-rc2-to-200-rc3).
 

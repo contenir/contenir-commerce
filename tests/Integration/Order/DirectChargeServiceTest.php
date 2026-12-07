@@ -67,6 +67,52 @@ final class DirectChargeServiceTest extends TestCase
     }
 
     #[Test]
+    public function aChargeWhoseVoucherWasUsedUpFirstIsStillMadeWithItsDiscount(): void
+    {
+        $this->insert('commerce_voucher', ['code' => 'WINTER', 'discount_value' => 2_000, 'usage_limit' => 1]);
+        $first = $this->checkout->createPendingOrder(
+            [CommerceFactory::purchaseItem(1)],
+            CommerceFactory::customer(),
+            voucherCode: 'WINTER',
+        );
+        $second = $this->checkout->createPendingOrder(
+            [CommerceFactory::purchaseItem(2, 'Swan Bay Nocturne', 98_000)],
+            $this->buyer('Second Buyer'),
+            voucherCode: 'WINTER',
+        );
+        $this->charging->chargeOrder($first, $this->card(), 'attempt-1');
+
+        $result = $this->charging->chargeOrder($second, $this->card(), 'attempt-1');
+
+        static::assertSame(
+            [
+                CompletionOutcome::Completed,
+                true,
+                96_000,
+                ['status' => 'paid', 'discount' => 2_000, 'voucher_redeemed_at' => null],
+                1,
+            ],
+            [
+                $result->outcome,
+                $result->voucherLost,
+                $this->directCharges->charges[1]['amount'],
+                $this->orderRow(['status', 'discount', 'voucher_redeemed_at'], 2),
+                $this->column('commerce_voucher', 'times_used', 'voucher_id', 1),
+            ],
+        );
+    }
+
+    #[Test]
+    public function aChargeWithoutAVoucherLosesNone(): void
+    {
+        static::assertFalse($this->charging->chargeOrder(
+            $this->pendingOrder(),
+            $this->card(),
+            'attempt-1',
+        )->voucherLost);
+    }
+
+    #[Test]
     public function aClaimLostAfterTheItemsWereCheckedChargesNothingAndReturnsTheStockClaimed(): void
     {
         $order = $this->pendingOrder();
@@ -139,6 +185,31 @@ final class DirectChargeServiceTest extends TestCase
     }
 
     #[Test]
+    public function aDeclinedCardLeavesTheOrdersVoucherUnused(): void
+    {
+        $this->insert('commerce_voucher', ['code' => 'WINTER', 'discount_value' => 2_000, 'usage_limit' => 1]);
+        $order = $this->checkout->createPendingOrder(
+            $this->items(),
+            CommerceFactory::customer(),
+            voucherCode: 'WINTER',
+        );
+        $this->directCharges->declineNext('05', 'Do Not Honour');
+
+        try {
+            $this->charging->chargeOrder($order, $this->card(), 'attempt-1');
+            static::fail('Expected PaymentDeclinedException');
+        } catch (PaymentDeclinedException) {
+            static::assertSame(
+                [0, null],
+                [
+                    $this->column('commerce_voucher', 'times_used', 'voucher_id', 1),
+                    $this->column('commerce_order', 'voucher_redeemed_at', 'order_id', 1),
+                ],
+            );
+        }
+    }
+
+    #[Test]
     public function aDirectChargeIsWhatIsRefundedEvenBesideAStrayPaymentIntent(): void
     {
         $order                        = $this->chargedOrder();
@@ -201,6 +272,30 @@ final class DirectChargeServiceTest extends TestCase
                 $this->directCharges->refunds,
                 $this->gateway->refunds,
                 $this->orderRow(['status', 'refunded_amount']),
+            ],
+        );
+    }
+
+    #[Test]
+    public function anApprovedChargeUsesTheOrdersVoucherAndChargesTheDiscountedTotal(): void
+    {
+        $this->insert('commerce_voucher', ['code' => 'WINTER', 'discount_value' => 2_000, 'usage_limit' => 1]);
+        $order = $this->checkout->createPendingOrder(
+            $this->items(),
+            CommerceFactory::customer(),
+            voucherCode: 'WINTER',
+        );
+        $this->clock->moveTo('2026-08-20 10:05:00');
+
+        $result = $this->charging->chargeOrder($order, $this->card(), 'attempt-1');
+
+        static::assertSame(
+            [false, 281_000, 1, '2026-08-20 10:05:00'],
+            [
+                $result->voucherLost,
+                $this->directCharges->charges[0]['amount'],
+                $this->column('commerce_voucher', 'times_used', 'voucher_id', 1),
+                $this->column('commerce_order', 'voucher_redeemed_at', 'order_id', 1),
             ],
         );
     }
@@ -421,7 +516,7 @@ final class DirectChargeServiceTest extends TestCase
         $this->charging      = new DirectChargeService(
             $this->store(),
             new OrderRepository($this->em, adapter: $this->adapter),
-            new ItemInventory(new ItemRepository($this->em), $this->variants),
+            new ItemInventory(new ItemRepository($this->em), $this->variants, $this->vouchers),
             $this->directCharges,
             new CommerceSettings(),
             $this->events,

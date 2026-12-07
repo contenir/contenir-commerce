@@ -41,7 +41,7 @@ only through `transitionTo()`, so no method can skip a step.
 
 | Method | Does | Throws |
 | --- | --- | --- |
-| `createPendingOrder(list<PurchaseItem>, CustomerDetails, ?DeliveryAddress)` | Checks every item is listed with its quantity in stock and matches its stored variant, prices shipping when there is a delivery address, then writes the order (reference `<prefix>-<year>-<id, 4 digits>`, delivery address, shipping charge, total, tax) and one line per item, in one transaction | `InvalidArgumentException` (no items, a variant twice), `ItemUnavailableException`, `PurchaseItemMismatchException`, `UnshippableException` |
+| `createPendingOrder(list<PurchaseItem>, CustomerDetails, ?DeliveryAddress, ?string $voucherCode)` | Checks every item is listed with its quantity in stock and matches its stored variant, checks the voucher code, prices shipping when there is a delivery address, then writes the order (reference `<prefix>-<year>-<id, 4 digits>`, delivery address, discount and voucher, shipping charge, total, tax) and one line per item, in one transaction | `InvalidArgumentException` (no items, a variant twice), `ItemUnavailableException`, `PurchaseItemMismatchException`, `UnshippableException`, `VoucherRejectedException` |
 | `beginCheckout(order, successUrl, cancelUrl)` | Re-checks availability, creates the checkout session (with the shipping charge of a shipped order as its shipping line), stores its id | `InvalidTransitionException` (not pending, or checkout already begun), `ItemUnavailableException`, `PaymentFailedException` |
 | `completeFromCheckoutSession(sessionId)` | Settles the order from its session (below) | `OrderNotFoundException`, `PaymentFailedException` |
 | `chargeOrder(order, card, attempt, ?metadata)` | Charges the order's total to a card through the direct-charge gateway and marks the order paid (below) | `PaymentDeclinedException`, `PaymentFailedException`, `ItemUnavailableException`, `InvalidTransitionException` (cancelled, or hosted checkout begun) |
@@ -90,7 +90,8 @@ change. A variant may appear in an order once, with its quantity.
 
 Each line records the item and variant ids and snapshots of the title, label, description, unit price and quantity,
 so the order stays accurate after the item changes or is deleted (the ids become null). The order total is the sum of
-unit price times quantity, plus the shipping charge of a shipped order, worked out by `Order\OrderPricing`, which
+unit price times quantity, less a voucher's discount (see [vouchers](vouchers.md)), plus the shipping charge of a
+shipped order, worked out by `Order\OrderPricing`, which
 also prices a cart (`Cart\CartPricer`), so an order records the figures its cart showed. The tax rate (`taxRate`)
 and the tax it gives (`gstAmount`) come from the tax rule for the delivery address (see
 [money and tax](money.md#the-tax-rate-of-an-order)): by default 10% GST, or none for delivery outside Australia. The
@@ -112,7 +113,7 @@ including at the same time:
 | Order status | Session | Result |
 | --- | --- | --- |
 | `pending` | not paid (open, or complete with funds still to come) | `NotPaid`; nothing changes |
-| `pending` | paid, every item claimed | `Completed`: the order is `paid` and its units taken from stock, in one transaction |
+| `pending` | paid, every item claimed | `Completed`: the order is `paid`, its units taken from stock and its voucher used, in one transaction (a voucher used up by other orders first leaves the payment completed: `voucherLost`; see [vouchers](vouchers.md)) |
 | `pending` | paid, the last units of an item sold to someone else first | `RefundedRace`: refunded in full, order `refunded` with `refundedAmount` set to the total; `unavailableTitles` lists the lost items |
 | `cancelled` | paid (the order was cancelled while the buyer paid) | `RefundedCancelled`: refunded in full, order stays `cancelled` with `refundedAmount` set to the total |
 | `cancelled` | not paid | `NotPaid` |
@@ -267,5 +268,6 @@ sent, say). Without an `EventDispatcherInterface` service in the container, the 
 
 ## Results
 
-`CompletionResult` carries the `order` (an `AbstractOrderEntity`), the `outcome` and, for `RefundedRace`,
-`unavailableTitles`.
+`CompletionResult` carries the `order` (an `AbstractOrderEntity`), the `outcome`, for `RefundedRace`,
+`unavailableTitles`, and for `Completed`, `voucherLost`: whether the order's voucher had been used up by other paid
+orders (or deleted) before its payment completed.

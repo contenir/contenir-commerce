@@ -9,6 +9,7 @@ use Contenir\Commerce\Exception\ConfigurationException;
 use Contenir\Commerce\Order\OrderPricing;
 use Contenir\Commerce\Shipping\ShippingRateInterface;
 use Contenir\Commerce\Tax\TaxRuleInterface;
+use Psr\Clock\ClockInterface;
 use Psr\Container\ContainerExceptionInterface;
 use Psr\Container\ContainerInterface;
 
@@ -28,6 +29,7 @@ final class OrderPricingFactory
         return new OrderPricing(
             ServiceLocator::get($container, ShippingRateInterface::class),
             ServiceLocator::get($container, TaxRuleInterface::class),
+            ServiceLocator::get($container, ClockInterface::class),
         );
     }
 }

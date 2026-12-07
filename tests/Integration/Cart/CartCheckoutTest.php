@@ -81,6 +81,35 @@ final class CartCheckoutTest extends TestCase
     }
 
     #[Test]
+    public function theOrderRecordsTheDiscountThePricedCartShows(): void
+    {
+        $this->seedRateTable();
+        $this->classify(1, 2);
+        $this->classify(3, 1);
+        $this->insert('commerce_voucher', [
+            'code'           => 'WINTER',
+            'discount_type'  => 'percentage',
+            'discount_value' => 1_250,
+        ]);
+        $cart    = Cart::empty()->add(1, 1)->add(3, 2);
+        $address = CommerceFactory::deliveryAddress('AU');
+        $totals  = $this->pricer->price($cart, $address, 'WINTER')->totals;
+
+        $order = $this->cartCheckout->createPendingOrder($cart, CommerceFactory::customer(), $address, 'WINTER');
+
+        static::assertSame(
+            [
+                'total'        => $totals->total->amount,
+                'discount'     => $totals->discount->amount,
+                'gst_amount'   => $totals->tax->amount,
+                'tax_rate'     => $totals->taxRate->partsPerMillion,
+                'voucher_code' => 'WINTER',
+            ],
+            $this->orderRow(['total', 'discount', 'gst_amount', 'tax_rate', 'voucher_code'], (int) $order->getId()),
+        );
+    }
+
+    #[Test]
     public function theOrderRecordsTheFiguresThePricedCartShows(): void
     {
         $this->seedRateTable();
@@ -112,6 +141,7 @@ final class CartCheckoutTest extends TestCase
             new ItemRepository($this->em),
             $this->variants,
             $this->pricing(),
+            $this->vouchers,
         );
         $this->cartCheckout = new CartCheckout($this->pricer, $this->checkout);
     }

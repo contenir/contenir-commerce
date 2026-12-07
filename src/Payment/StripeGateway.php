@@ -16,18 +16,26 @@ use Stripe\Exception\InvalidRequestException;
 use Stripe\StripeClient;
 
 use function is_string;
+use function strlen;
 use function strtolower;
 
 /**
- * Stripe hosted Checkout in the site's currency (AUD by default). Every
+ * Stripe hosted Checkout in the site's currency (AUD by default). An
+ * order's discount is sent as a one-off amount-off coupon created for the
+ * session, which Stripe takes off the line items and not the shipping, so
+ * the session comes to the order's total. Every
  * error stripe-php raises (API, network, authentication, invalid argument)
  * is rethrown as PaymentFailedException with the Stripe exception as its
  * previous.
  *
  * @api
+ *
+ * @mago-expect lint:cyclomatic-complexity One branch per optional Stripe setting a checkout may send.
  */
 final readonly class StripeGateway implements PaymentGatewayInterface
 {
+    private const int MAX_COUPON_NAME_LENGTH = 40;
+
     /**
      * @param string $currency the ISO 4217 code, normally CommerceSettings::$currency; sent in lower case
      */
@@ -66,6 +74,10 @@ final readonly class StripeGateway implements PaymentGatewayInterface
 
         if (null !== $request->shipping) {
             $params['shipping_options'] = [$this->toStripeShippingOption($request->shipping)];
+        }
+
+        if (null !== $request->discount) {
+            $params['discounts'] = [['coupon' => $this->createCoupon($request->discount)]];
         }
 
         try {
@@ -141,6 +153,32 @@ final readonly class StripeGateway implements PaymentGatewayInterface
         }
 
         return $this->toCheckoutSession($session);
+    }
+
+    /**
+     * A coupon for this session alone: the discount's amount off, once. Its
+     * name is the discount's label when Stripe accepts it (40 characters at
+     * most); otherwise the receipt shows the coupon's id.
+     *
+     * @throws PaymentFailedException
+     */
+    private function createCoupon(CheckoutDiscount $discount): string
+    {
+        $params = [
+            'amount_off'      => $discount->amount->amount,
+            'currency'        => strtolower($this->currency),
+            'duration'        => 'once',
+            'max_redemptions' => 1,
+        ];
+        if (strlen($discount->label) <= self::MAX_COUPON_NAME_LENGTH) {
+            $params['name'] = $discount->label;
+        }
+
+        try {
+            return $this->client->coupons->create($params)->id;
+        } catch (StripeException $e) {
+            throw PaymentFailedException::fromProvider('create Stripe coupon', $e);
+        }
     }
 
     private function toCheckoutSession(Session $session): CheckoutSession

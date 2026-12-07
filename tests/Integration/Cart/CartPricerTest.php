@@ -7,6 +7,7 @@ namespace Contenir\Commerce\Tests\Integration\Cart;
 use Contenir\Commerce\Cart\Cart;
 use Contenir\Commerce\Cart\CartPricer;
 use Contenir\Commerce\Cart\PricedLine;
+use Contenir\Commerce\Discount\VoucherProblem;
 use Contenir\Commerce\Exception\UnshippableException;
 use Contenir\Commerce\Model\Repository\ItemRepository;
 use Contenir\Commerce\Order\OrderTotals;
@@ -14,6 +15,7 @@ use Contenir\Commerce\Tests\TestAsset\Factory\CommerceFactory;
 use Contenir\Commerce\Tests\Trait\OrderServicesTrait;
 use Contenir\Commerce\Tests\Trait\RateTableTrait;
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
@@ -30,6 +32,26 @@ final class CartPricerTest extends TestCase
     use RateTableTrait;
 
     private CartPricer $pricer;
+
+    /**
+     * @return array<string, array{array<string, int|string|null>, string, VoucherProblem}>
+     */
+    public static function unusableVoucherProvider(): array
+    {
+        return [
+            'an unknown code'   => [['code' => 'WINTER', 'discount_value' => 500], 'SUMMER', VoucherProblem::Unknown],
+            'an expired code'   => [
+                ['code' => 'WINTER', 'discount_value' => 500, 'ends_at' => '2026-08-20 10:00:00'],
+                'WINTER',
+                VoucherProblem::Expired,
+            ],
+            'below its minimum' => [
+                ['code' => 'WINTER', 'discount_value' => 500, 'minimum_spend' => 194_001],
+                'WINTER',
+                VoucherProblem::BelowMinimumSpend,
+            ],
+        ];
+    }
 
     /**
      * @return list<int>
@@ -86,6 +108,54 @@ final class CartPricerTest extends TestCase
         $priced = $this->pricer->price(Cart::empty(), CommerceFactory::deliveryAddress('US'));
 
         static::assertSame([true, [0, 0, 0, 0]], [$priced->isEmpty(), self::amounts($priced->totals)]);
+    }
+
+    #[Test]
+    public function aVoucherCodeComesOffTheLinesThatCanBeBought(): void
+    {
+        $this->insert('commerce_voucher', [
+            'code'           => 'WINTER',
+            'discount_type'  => 'percentage',
+            'discount_value' => 1_000,
+        ]);
+        $this->updateBehindTheManager('UPDATE item_variant SET stock = 0 WHERE item_variant_id = 2');
+
+        $priced = $this->pricer->price(Cart::empty()->add(1, 1)->add(2, 1), null, 'winter');
+
+        static::assertSame(
+            [[185_000, 0, 166_500, 15_136], 18_500, 1, null],
+            [
+                self::amounts($priced->totals),
+                $priced->totals->discount->amount,
+                $priced->totals->voucher?->voucherId,
+                $priced->voucherProblem,
+            ],
+        );
+    }
+
+    /**
+     * @param array<string, int|string|null> $voucher
+     */
+    #[DataProvider('unusableVoucherProvider')]
+    #[Test]
+    public function aVoucherCodeThatCannotBeUsedIsReportedAndNotApplied(
+        array $voucher,
+        string $code,
+        VoucherProblem $problem,
+    ): void {
+        $this->insert('commerce_voucher', $voucher);
+
+        $priced = $this->pricer->price(Cart::empty()->add(1, 1)->add(3, 2), null, $code);
+
+        static::assertSame(
+            [$problem, [194_000, 0, 194_000, 17_636], 0, null],
+            [
+                $priced->voucherProblem,
+                self::amounts($priced->totals),
+                $priced->totals->discount->amount,
+                $priced->totals->voucher,
+            ],
+        );
     }
 
     #[Test]
@@ -164,6 +234,7 @@ final class CartPricerTest extends TestCase
             new ItemRepository($this->em),
             $this->variants,
             $this->pricing(),
+            $this->vouchers,
         );
     }
 

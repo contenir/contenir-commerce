@@ -119,7 +119,7 @@ Other rates can tie (20% of a 3-cent price is half a cent), and ties round up.
 | $0.03 | 100% | $0.02 (a tie, rounded up) |
 | any | 0% | $0.00 |
 
-An order's tax is computed once, on its total at its tax rate, not summed per line, and stored in `gstAmount` (the
+An order's tax is computed once, on its total (after any voucher's discount) at its tax rate, not summed per line, and stored in `gstAmount` (the
 column keeps its name whatever the tax is called).
 
 ## Errors

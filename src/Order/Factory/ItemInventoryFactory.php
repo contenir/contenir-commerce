@@ -8,6 +8,7 @@ use Contenir\Commerce\Container\ServiceLocator;
 use Contenir\Commerce\Exception\ConfigurationException;
 use Contenir\Commerce\Model\Repository\ItemRepository;
 use Contenir\Commerce\Model\Repository\ItemVariantRepository;
+use Contenir\Commerce\Model\Repository\VoucherRepository;
 use Contenir\Commerce\Order\ItemInventory;
 use Psr\Container\ContainerExceptionInterface;
 use Psr\Container\ContainerInterface;
@@ -26,6 +27,7 @@ final class ItemInventoryFactory
         return new ItemInventory(
             ServiceLocator::get($container, ItemRepository::class),
             ServiceLocator::get($container, ItemVariantRepository::class),
+            ServiceLocator::get($container, VoucherRepository::class),
         );
     }
 }

@@ -7,8 +7,10 @@ namespace Contenir\Commerce\Cart;
 use Contenir\Commerce\Exception\InvalidArgumentException;
 use Contenir\Commerce\Exception\OverflowException;
 use Contenir\Commerce\Exception\UnshippableException;
+use Contenir\Commerce\Exception\VoucherRejectedException;
 use Contenir\Commerce\Model\Repository\ItemRepository;
 use Contenir\Commerce\Model\Repository\ItemVariantRepository;
+use Contenir\Commerce\Model\Repository\VoucherRepository;
 use Contenir\Commerce\Order\DeliveryAddress;
 use Contenir\Commerce\Order\OrderPricing;
 use Contenir\Db\Model\Exception\ExceptionInterface as DbModelException;
@@ -23,6 +25,10 @@ use Contenir\Db\Model\Exception\ExceptionInterface as DbModelException;
  * returned cart. A line that can no longer be bought (its item unlisted, or
  * its variant short of stock) is kept and marked, and left out of the totals.
  *
+ * A voucher code is applied to the lines that can be bought. A code that
+ * cannot be used for them is not applied, and the priced cart says why
+ * (voucherProblem), so the buyer can see it and remove it.
+ *
  * @api
  */
 final readonly class CartPricer
@@ -31,15 +37,17 @@ final readonly class CartPricer
         private ItemRepository $items,
         private ItemVariantRepository $variants,
         private OrderPricing $pricing,
+        private VoucherRepository $vouchers,
     ) {}
 
     /**
      * @throws UnshippableException When an item cannot be shipped to the delivery address.
      * @throws OverflowException When a total exceeds the integer range of cents.
-     * @throws InvalidArgumentException When a stored price is negative.
+     * @throws InvalidArgumentException When a stored price, or a voucher's stored rules, are not valid.
+     * @throws VoucherRejectedException Never in practice: a code that cannot be used is reported in voucherProblem.
      * @throws DbModelException
      */
-    public function price(Cart $cart, ?DeliveryAddress $deliveryAddress = null): PricedCart
+    public function price(Cart $cart, ?DeliveryAddress $deliveryAddress = null, ?string $voucherCode = null): PricedCart
     {
         $kept      = $cart;
         $lines     = [];
@@ -66,6 +74,25 @@ final readonly class CartPricer
             }
         }
 
-        return new PricedCart($kept, $lines, $this->pricing->totalsFor($available, $deliveryAddress));
+        if (null === $voucherCode) {
+            return new PricedCart($kept, $lines, $this->pricing->totalsFor($available, $deliveryAddress));
+        }
+
+        try {
+            $totals = $this->pricing->totalsFor(
+                $available,
+                $deliveryAddress,
+                $this->vouchers->getByCode($voucherCode),
+            );
+        } catch (VoucherRejectedException $e) {
+            return new PricedCart(
+                $kept,
+                $lines,
+                $this->pricing->totalsFor($available, $deliveryAddress),
+                $e->getProblem(),
+            );
+        }
+
+        return new PricedCart($kept, $lines, $totals);
     }
 }

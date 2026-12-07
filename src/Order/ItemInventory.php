@@ -4,17 +4,22 @@ declare(strict_types=1);
 
 namespace Contenir\Commerce\Order;
 
+use Contenir\Commerce\Discount\VoucherRedemption;
 use Contenir\Commerce\Exception\ItemUnavailableException;
+use Contenir\Commerce\Exception\OrderNotFoundException;
 use Contenir\Commerce\Model\Entity\AbstractItemEntity;
 use Contenir\Commerce\Model\Entity\AbstractItemVariantEntity;
+use Contenir\Commerce\Model\Entity\AbstractOrderEntity;
 use Contenir\Commerce\Model\Repository\ItemRepository;
 use Contenir\Commerce\Model\Repository\ItemVariantRepository;
+use Contenir\Commerce\Model\Repository\VoucherRepository;
 use Contenir\Db\Model\Exception\ExceptionInterface as DbModelException;
 use DateTimeImmutable;
 
 /**
  * Availability of the items in an order, always read from the database,
- * and the claim that takes the units sold out of stock.
+ * and what a completed payment takes: the units sold, out of stock, and a
+ * use of the order's voucher.
  *
  * @internal
  */
@@ -23,6 +28,7 @@ final readonly class ItemInventory
     public function __construct(
         private ItemRepository $items,
         private ItemVariantRepository $variants,
+        private VoucherRepository $vouchers,
     ) {}
 
     /**
@@ -101,6 +107,30 @@ final readonly class ItemInventory
         }
 
         return $lost;
+    }
+
+    /**
+     * Uses up one use of the order's voucher, if it has one, and records
+     * when on the order. Returns whether the voucher was lost: used up by
+     * other paid orders first, or deleted. A voucher another completion of
+     * this order already redeemed is neither used again nor lost. Run
+     * inside the completion's transaction, after the claims.
+     *
+     * @throws OrderNotFoundException When the order has not been saved.
+     * @throws DbModelException
+     */
+    public function redeemVoucher(AbstractOrderEntity $order, DateTimeImmutable $at): bool
+    {
+        if (null === $order->voucherId) {
+            return false;
+        }
+
+        $redemption = $this->vouchers->redeemFor($order, $at);
+        if (VoucherRedemption::Redeemed === $redemption) {
+            $order->voucherRedeemedAt = $at;
+        }
+
+        return VoucherRedemption::Lost === $redemption;
     }
 
     /**

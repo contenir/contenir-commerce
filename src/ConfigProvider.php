@@ -23,6 +23,7 @@ use Contenir\Commerce\Model\Repository\ShippingClassRepository;
 use Contenir\Commerce\Model\Repository\ShippingRateRepository;
 use Contenir\Commerce\Model\Repository\ShippingZoneCountryRepository;
 use Contenir\Commerce\Model\Repository\ShippingZoneRepository;
+use Contenir\Commerce\Model\Repository\VoucherRepository;
 use Contenir\Commerce\Order\CheckoutService;
 use Contenir\Commerce\Order\CompletionService;
 use Contenir\Commerce\Order\DirectChargeService;
@@ -89,6 +90,7 @@ final class ConfigProvider
                 ShippingZoneCountryRepository::class => RepositoryFactory::class,
                 ShippingClassRepository::class       => RepositoryFactory::class,
                 ShippingRateRepository::class        => RepositoryFactory::class,
+                VoucherRepository::class             => RepositoryFactory::class,
                 CheckoutService::class               => CheckoutServiceFactory::class,
                 CompletionService::class             => CompletionServiceFactory::class,
                 DirectChargeService::class           => DirectChargeServiceFactory::class,

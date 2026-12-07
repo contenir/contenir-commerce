@@ -4,13 +4,16 @@ declare(strict_types=1);
 
 namespace Contenir\Commerce\Tests\TestAsset\Factory;
 
+use Contenir\Commerce\Discount\VoucherDiscountType;
 use Contenir\Commerce\Item\ItemStatus;
 use Contenir\Commerce\Model\Entity\ItemEntity;
 use Contenir\Commerce\Model\Entity\ItemVariantEntity;
+use Contenir\Commerce\Model\Entity\VoucherEntity;
 use Contenir\Commerce\Money\Money;
 use Contenir\Commerce\Order\CustomerDetails;
 use Contenir\Commerce\Order\DeliveryAddress;
 use Contenir\Commerce\Order\PurchaseItem;
+use DateTimeImmutable;
 
 /**
  * Builds valid commerce objects for tests.
@@ -76,5 +79,33 @@ final class CommerceFactory
         $variant->label  = $label;
 
         return $variant;
+    }
+
+    /**
+     * A voucher for $20.00 off by default, with no minimum spend, no dates and no limit.
+     *
+     * @mago-expect lint:excessive-parameter-list One parameter per rule a test varies.
+     */
+    public static function voucher(
+        string $code = 'WINTER',
+        VoucherDiscountType $type = VoucherDiscountType::Amount,
+        int $value = 2_000,
+        ?int $minimumSpend = null,
+        ?int $usageLimit = null,
+        int $timesUsed = 0,
+        ?DateTimeImmutable $startsAt = null,
+        ?DateTimeImmutable $endsAt = null,
+    ): VoucherEntity {
+        $voucher                = new VoucherEntity();
+        $voucher->code          = $code;
+        $voucher->discountType  = $type;
+        $voucher->discountValue = $value;
+        $voucher->minimumSpend  = $minimumSpend;
+        $voucher->usageLimit    = $usageLimit;
+        $voucher->timesUsed     = $timesUsed;
+        $voucher->startsAt      = $startsAt;
+        $voucher->endsAt        = $endsAt;
+
+        return $voucher;
     }
 }

@@ -8,7 +8,7 @@ shows at once and a price never comes from the buyer.
 | --- | --- |
 | `Cart\Cart` | The lines, as variant ids and quantities; immutable |
 | `Cart\CartEditor` | Adds to and updates lines, each checked against the stored variant |
-| `Cart\CartPricer` | Prices a cart without writing an order: its lines, items, shipping for an address, tax and total |
+| `Cart\CartPricer` | Prices a cart without writing an order: its lines, items, a voucher's discount, shipping for an address, tax and total |
 | `Cart\CartCheckout` | Creates the pending order for a cart, which records the figures the pricer shows |
 
 The package keeps no cart anywhere: a web layer (such as contenir-commerce-mezzio's session cart) stores the lines
@@ -84,7 +84,8 @@ foreach ($priced->lines as $line) {
 
 $priced->totals->items;       // Money: the lines that can be bought
 $priced->totals->shipping;    // Money: the shipping rate's first option for the address; $0 without one
-$priced->totals->total;       // items plus shipping
+$priced->totals->discount;    // Money: a voucher's discount off the items; $0 without one
+$priced->totals->total;       // items less the discount, plus shipping
 $priced->totals->tax;         // the tax the total includes, at the tax rule's rate for the address
 $priced->totals->taxRate;     // that rate (TaxRate): the configured one without an address, none for an export
 $priced->hasUnavailable();
@@ -105,20 +106,22 @@ rate, since the country is not known yet; see [money and tax](money.md#the-tax-r
 
 ### Discounts
 
-There are none yet: vouchers are a separate piece of work. When they come, the discount comes off in
-`OrderPricing`, so the cart and the order keep agreeing, and `OrderTotals` gains the discount.
+`price($cart, $address, $voucherCode)` applies a voucher to the lines that can be bought: `$priced->totals->discount`
+comes off the items before the shipping and the tax, and `$priced->totals->voucher` is the voucher. A code that
+cannot be used is not applied, and `$priced->voucherProblem` says why. See [vouchers](vouchers.md).
 
 ## Ordering a cart
 
 ```php
 use Contenir\Commerce\Cart\CartCheckout;
 
-$order = $container->get(CartCheckout::class)->createPendingOrder($cart, $customer, $address);
+$order = $container->get(CartCheckout::class)->createPendingOrder($cart, $customer, $address, $voucherCode);
 ```
 
 `CartCheckout` builds one `PurchaseItem` per line from the stored rows and passes them to
 `CheckoutService::createPendingOrder()`, which checks them again and writes the order: the same total, shipping
-charge, tax rate and tax (`gstAmount`) as `CartPricer` shows for the cart and address. Every line must be bought: a
-line that can no longer be bought, or whose variant or item is gone ("Item variant 31"), throws
-`ItemUnavailableException`, and an empty cart throws `InvalidArgumentException`. Nothing is written then. Continue with `beginCheckout()` as for
-any pending order (see [orders](orders.md)).
+charge, tax rate, tax (`gstAmount`) and discount as `CartPricer` shows for the cart, address and voucher code (each
+optional). A code that cannot be used throws `VoucherRejectedException`. Every line must be bought: a line that can
+no longer be bought, or whose variant or item is gone ("Item variant 31"), throws `ItemUnavailableException`, and an
+empty cart throws `InvalidArgumentException`. Nothing is written then. Continue with `beginCheckout()` as for any
+pending order (see [orders](orders.md)).

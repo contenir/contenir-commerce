@@ -12,6 +12,7 @@ use Contenir\Commerce\Model\Repository\OrderItemRepository;
 use Contenir\Commerce\Model\Repository\OrderRepository;
 use Contenir\Commerce\Model\Repository\ShippingRateRepository;
 use Contenir\Commerce\Model\Repository\ShippingZoneCountryRepository;
+use Contenir\Commerce\Model\Repository\VoucherRepository;
 use Contenir\Commerce\Money\Money;
 use Contenir\Commerce\Money\TaxRate;
 use Contenir\Commerce\Order\CheckoutService;
@@ -46,6 +47,8 @@ trait OrderServicesTrait
 
     private ItemVariantRepository $variants;
 
+    private VoucherRepository $vouchers;
+
     private CheckoutService $checkout;
 
     private MovableClock $clock;
@@ -79,11 +82,12 @@ trait OrderServicesTrait
     ): CheckoutService {
         return new CheckoutService(
             $this->store(),
-            new ItemInventory($items, $this->variants),
+            new ItemInventory($items, $this->variants, $this->vouchers),
             new PurchaseItemCheck(),
             $this->gateway,
             $settings,
             $this->pricing($shipping, $taxRule ?? new HomeCountryTaxRule($settings->taxRate)),
+            $this->vouchers,
         );
     }
 
@@ -91,7 +95,7 @@ trait OrderServicesTrait
     {
         return new CompletionService(
             $this->store(),
-            new ItemInventory(new ItemRepository($this->em), $this->variants),
+            new ItemInventory(new ItemRepository($this->em), $this->variants, $this->vouchers),
             new Refunder($gateway),
             $gateway,
             $this->events,
@@ -163,7 +167,11 @@ trait OrderServicesTrait
      */
     private function pricing(?ShippingRateInterface $shipping = null, ?TaxRuleInterface $taxRule = null): OrderPricing
     {
-        return new OrderPricing($shipping ?? $this->rateTable(), $taxRule ?? new HomeCountryTaxRule(TaxRate::gst()));
+        return new OrderPricing(
+            $shipping ?? $this->rateTable(),
+            $taxRule ?? new HomeCountryTaxRule(TaxRate::gst()),
+            $this->clock,
+        );
     }
 
     private function rateTable(): RateTableShipping
@@ -198,6 +206,7 @@ trait OrderServicesTrait
         $this->gateway    = new FakePaymentGateway();
         $this->events     = new RecordingEventDispatcher();
         $this->variants   = new ItemVariantRepository($this->em, $this->adapter, TypeRegistry::withDefaults());
+        $this->vouchers   = new VoucherRepository($this->em, $this->adapter, TypeRegistry::withDefaults());
         $this->checkout   = $this->checkoutWith(new ItemRepository($this->em));
         $this->completion = $this->completionWith($this->gateway);
         $this->fulfilment = $this->fulfilmentWith($this->gateway);

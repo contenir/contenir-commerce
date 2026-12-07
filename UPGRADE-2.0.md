@@ -5,9 +5,9 @@ and the `v0.*` tags under the old name, `contenir/commerce`.
 
 From 0.2 to 2.0.0-RC2 the database tables and columns are unchanged. 2.0.0-RC3 replaces the gallery's artworks with
 items and variants, and renames the order tables, and after RC3 `commerce_order` gains `refunded_amount`, `carrier`,
-`tracking_number`, `dispatched_at`, `delivered_at`, the delivery address, the shipping charge, the tax rate and
-`direct_charge_id`,
-`item_variant` gains its shipping class, and the rate table's four tables are new: see below.
+`tracking_number`, `dispatched_at`, `delivered_at`, the delivery address, the shipping charge, the tax rate,
+`direct_charge_id` and the voucher columns, `item_variant` gains its shipping class, and the rate table's four tables
+and `commerce_voucher` are new: see below.
 
 ## After 2.0.0-RC3
 
@@ -248,6 +248,22 @@ anywhere else**, at the same price. See [docs/money.md](docs/money.md#the-tax-ra
   Orders migrated from another system that recorded a percentage convert it with `ROUND(percent * 10000)`.
 - **`OrderPricing`** takes the `TaxRuleInterface` as its second argument, in place of `CommerceSettings`, and
   `OrderTotals` gains a fifth property, `taxRate`.
+
+### Vouchers
+
+Orders can take a voucher's discount off their items. See [docs/vouchers.md](docs/vouchers.md).
+
+- **Database.** The order entity maps four new columns and the voucher repository reads a new table, so add them
+  before deploying, even if the site has no vouchers: the SQL is in [docs/vouchers.md](docs/vouchers.md#database).
+  Existing orders are unchanged (no discount, no voucher).
+- **Constructors.** Sites that take the services from the container need no change. Constructing them yourself:
+  `CheckoutService` takes the `VoucherRepository` as a seventh argument, `CartPricer` as a fourth, and
+  `OrderPricing` takes the `ClockInterface` as a third (the voucher's dates are checked against it).
+- **Custom payment gateways.** `CheckoutRequest` has a new last property, `?CheckoutDiscount $discount`: what the
+  order takes off its line items (never the shipping). A gateway must take it off, or the payment is more than the
+  order's total. `StripeGateway` sends it as a one-off amount-off coupon.
+- **Completion.** `CompletionResult` gains `voucherLost`, true when a completed order's voucher had been used up by
+  other paid orders first; the payment still completes, with its discount.
 
 ## From 2.0.0-RC2 to 2.0.0-RC3
 

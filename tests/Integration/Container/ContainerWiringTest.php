@@ -23,6 +23,7 @@ use Contenir\Commerce\Model\Repository\ShippingClassRepository;
 use Contenir\Commerce\Model\Repository\ShippingRateRepository;
 use Contenir\Commerce\Model\Repository\ShippingZoneCountryRepository;
 use Contenir\Commerce\Model\Repository\ShippingZoneRepository;
+use Contenir\Commerce\Model\Repository\VoucherRepository;
 use Contenir\Commerce\Module;
 use Contenir\Commerce\Money\Money;
 use Contenir\Commerce\Money\TaxRate;
@@ -101,6 +102,7 @@ final class ContainerWiringTest extends TestCase
             'zone countries'     => [ShippingZoneCountryRepository::class],
             'shipping classes'   => [ShippingClassRepository::class],
             'shipping rates'     => [ShippingRateRepository::class],
+            'vouchers'           => [VoucherRepository::class],
             'the rate table'     => [RateTableShipping::class, ShippingRateInterface::class],
             'the tax rule'       => [HomeCountryTaxRule::class, TaxRuleInterface::class],
             'order pricing'      => [OrderPricing::class],
@@ -263,6 +265,38 @@ final class ContainerWiringTest extends TestCase
             [
                 $manager->completeFromCheckoutSession('cs_fake_1')->outcome,
                 $this->column('item_variant', 'stock', 'item_variant_id', 1),
+            ],
+        );
+    }
+
+    #[Test]
+    public function theWiredCompletionUsesTheOrdersVoucherInsideTheEntityManagersTransaction(): void
+    {
+        $this->insertTote();
+        $this->insert('commerce_voucher', ['code' => 'WINTER', 'discount_value' => 500, 'usage_limit' => 1]);
+        $gateway   = new FakePaymentGateway();
+        $container = $this->container([]);
+        $container->setService(PaymentGatewayInterface::class, $gateway);
+        $order = $container->get(CartCheckout::class)->createPendingOrder(
+            Cart::empty()->add(1, 2),
+            new CustomerDetails('Avery Buyer', 'avery@example.test'),
+            voucherCode: 'WINTER',
+        );
+        $container->get(CheckoutService::class)->beginCheckout(
+            $order,
+            'https://example.test/thanks',
+            'https://example.test/cart',
+        );
+        $gateway->completeSession('cs_fake_1', 'pi_fake_1');
+
+        $result = $container->get(CompletionService::class)->completeFromCheckoutSession('cs_fake_1');
+
+        static::assertSame(
+            [false, 6_500, 1],
+            [
+                $result->voucherLost,
+                $this->column('commerce_order', 'total', 'order_id', $order->getId()),
+                $this->column('commerce_voucher', 'times_used', 'voucher_id', 1),
             ],
         );
     }
