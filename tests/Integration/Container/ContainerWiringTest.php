@@ -19,6 +19,7 @@ use Contenir\Commerce\Model\Repository\ItemRepository;
 use Contenir\Commerce\Model\Repository\ItemVariantRepository;
 use Contenir\Commerce\Model\Repository\OrderItemRepository;
 use Contenir\Commerce\Model\Repository\OrderRepository;
+use Contenir\Commerce\Model\Repository\QueuedOrderEmailRepository;
 use Contenir\Commerce\Model\Repository\ShippingClassRepository;
 use Contenir\Commerce\Model\Repository\ShippingRateRepository;
 use Contenir\Commerce\Model\Repository\ShippingZoneCountryRepository;
@@ -32,6 +33,7 @@ use Contenir\Commerce\Order\CompletionOutcome;
 use Contenir\Commerce\Order\CompletionService;
 use Contenir\Commerce\Order\CustomerDetails;
 use Contenir\Commerce\Order\DirectChargeService;
+use Contenir\Commerce\Order\Email\OrderEmailQueue;
 use Contenir\Commerce\Order\Event\OrderStatusChanged;
 use Contenir\Commerce\Order\FulfilmentService;
 use Contenir\Commerce\Order\ItemInventory;
@@ -92,6 +94,8 @@ final class ContainerWiringTest extends TestCase
             'order items'        => [OrderItemRepository::class],
             'item inventory'     => [ItemInventory::class],
             'email log'          => [EmailLogRepository::class],
+            'queued emails'      => [QueuedOrderEmailRepository::class],
+            'order email queue'  => [OrderEmailQueue::class],
             'order manager'      => [OrderManager::class],
             'commerce settings'  => [CommerceSettings::class],
             'checkout service'   => [CheckoutService::class],

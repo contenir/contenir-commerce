@@ -121,6 +121,12 @@ rate; vouchers; and the billing address and newsletter opt-in. See "After
   `$billingAddress2`, `$billingSuburb`, `$billingState`, `$billingPostcode`, `$billingCountry`, `$newsletterOptIn`,
   `getBillingAddress()` and `setBillingAddress()`. **The `commerce_order` table needs the new columns** (MySQL, in
   [UPGRADE-2.0.md](UPGRADE-2.0.md#billing-address-and-newsletter-opt-in)).
+- Queued order emails, for orders changed where the site's own listeners don't run, such as the CMS
+  ([docs/email-log.md](docs/email-log.md#queued-order-emails)): `Order\Email\OrderEmailQueue`, a PSR-14 listener that
+  queues the dispatched email on `OrderStatusChanged` to `dispatched` and the refund email, with its amount and whether
+  it was in full, on each `RefundRecorded`; `Model\Entity\QueuedOrderEmailEntity`, `Order\Email\QueuedEmailKind`,
+  and `Model\Repository\QueuedOrderEmailRepository` with `findWaiting()` and the atomic `claim()` a sender takes each
+  email with. **Sites that queue emails need the new `commerce_order_email_queue` table** (MySQL, in the docs).
 
 ### Fixed
 

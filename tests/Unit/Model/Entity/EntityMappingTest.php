@@ -9,6 +9,7 @@ use Contenir\Commerce\Model\Entity\ItemEntity;
 use Contenir\Commerce\Model\Entity\ItemVariantEntity;
 use Contenir\Commerce\Model\Entity\OrderEntity;
 use Contenir\Commerce\Model\Entity\OrderItemEntity;
+use Contenir\Commerce\Model\Entity\QueuedOrderEmailEntity;
 use Contenir\Commerce\Model\Entity\ShippingClassEntity;
 use Contenir\Commerce\Model\Entity\ShippingRateEntity;
 use Contenir\Commerce\Model\Entity\ShippingZoneCountryEntity;
@@ -173,6 +174,19 @@ final class EntityMappingTest extends TestCase
                     'times_used',
                     'created',
                     'updated',
+                ],
+            ],
+            'queued order email'    => [
+                QueuedOrderEmailEntity::class,
+                'commerce_order_email_queue',
+                [
+                    'queued_email_id',
+                    'order_id',
+                    'email',
+                    'refund_amount',
+                    'refund_full',
+                    'queued_at',
+                    'handled_at',
                 ],
             ],
             'shipping rate'         => [

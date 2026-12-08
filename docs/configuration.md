@@ -139,10 +139,10 @@ the rate and tax they were created with.
 
 ## Database
 
-The package reads and writes ten tables: `item`, `item_variant`, `commerce_order`, `commerce_order_item`,
-`email_log`, the rate table's `shipping_zone`, `shipping_zone_country`, `shipping_class` and `shipping_rate` (read
+The package reads and writes eleven tables: `item`, `item_variant`, `commerce_order`, `commerce_order_item`,
+`email_log` and `commerce_order_email_queue` (only where emails are queued), the rate table's `shipping_zone`, `shipping_zone_country`, `shipping_class` and `shipping_rate` (read
 only when an order has a delivery address), and `commerce_voucher`; it ships no migrations: the SQL is in
-[shipping](shipping.md#database), [vouchers](vouchers.md#database) and [UPGRADE-2.0.md](../UPGRADE-2.0.md). Indexes on `item_variant.item_id`, `commerce_order.stripe_checkout_session_id`,
+[shipping](shipping.md#database), [vouchers](vouchers.md#database), [the email log](email-log.md#queued-order-emails) and [UPGRADE-2.0.md](../UPGRADE-2.0.md). Indexes on `item_variant.item_id`, `commerce_order.stripe_checkout_session_id`,
 `commerce_order_item.order_id`, `shipping_zone_country.country_code` (unique) and
 `shipping_rate (shipping_class_id, shipping_zone_id)` (unique) and `commerce_voucher.code` (unique) keep the lookups the order services make fast; the claim updates `item_variant`
 by its primary key. Sites upgrading from RC2 and its gallery tables follow

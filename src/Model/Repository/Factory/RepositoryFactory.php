@@ -22,6 +22,7 @@ use Contenir\Commerce\Model\Repository\ItemRepository;
 use Contenir\Commerce\Model\Repository\ItemVariantRepository;
 use Contenir\Commerce\Model\Repository\OrderItemRepository;
 use Contenir\Commerce\Model\Repository\OrderRepository;
+use Contenir\Commerce\Model\Repository\QueuedOrderEmailRepository;
 use Contenir\Commerce\Model\Repository\ShippingClassRepository;
 use Contenir\Commerce\Model\Repository\ShippingRateRepository;
 use Contenir\Commerce\Model\Repository\ShippingZoneCountryRepository;
@@ -44,11 +45,11 @@ use Psr\Container\ContainerInterface;
  * four shipping repositories and the voucher repository always hydrate the
  * package's own entities.
  *
- * ItemVariantRepository, OrderRepository and VoucherRepository also get the
- * database adapter the EntityManager runs on (the service named by
- * "contenir_db_model.adapter", AdapterInterface by default), for their
- * atomic claims and redemption, and ItemVariantRepository and
- * VoucherRepository contenir-db-model's TypeRegistry.
+ * ItemVariantRepository, OrderRepository, QueuedOrderEmailRepository and
+ * VoucherRepository also get the database adapter the EntityManager runs on
+ * (the service named by "contenir_db_model.adapter", AdapterInterface by
+ * default), for their atomic claims and redemption, and all but
+ * OrderRepository contenir-db-model's TypeRegistry.
  *
  * @api
  */
@@ -118,6 +119,11 @@ final class RepositoryFactory
             EmailLogRepository::class => new EmailLogRepository(
                 $em,
                 $config->className('email_log_entity', AbstractEmailLogEntity::class, EmailLogEntity::class),
+            ),
+            QueuedOrderEmailRepository::class => new QueuedOrderEmailRepository(
+                $em,
+                $this->adapter($container),
+                ServiceLocator::get($container, TypeRegistry::class),
             ),
             ShippingZoneRepository::class        => new ShippingZoneRepository($em),
             ShippingZoneCountryRepository::class => new ShippingZoneCountryRepository($em),
