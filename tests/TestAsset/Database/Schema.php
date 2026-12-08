@@ -18,7 +18,8 @@ namespace Contenir\Commerce\Tests\TestAsset\Database;
  * the same: zones and classes are indexed on (sequence, name), so rows of
  * one sequence come back by name unless ordered by id; a zone's countries
  * come back in the order they were added unless ordered by code; and a
- * zone's rates by first-item price unless ordered by class.
+ * zone's rates by first-item price unless ordered by class. The queued
+ * order emails waiting to be sent come back by kind unless ordered by id.
  */
 final class Schema
 {
@@ -91,6 +92,11 @@ final class Schema
                 minimum_spend INTEGER, starts_at TEXT, ends_at TEXT, usage_limit INTEGER,
                 times_used INTEGER NOT NULL DEFAULT 0, created TEXT, updated TEXT
             )',
+            'CREATE TABLE commerce_order_email_queue (
+                queued_email_id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER NOT NULL, email TEXT NOT NULL,
+                refund_amount INTEGER, refund_full INTEGER NOT NULL DEFAULT 0, queued_at TEXT, handled_at TEXT
+            )',
+            'CREATE INDEX commerce_order_email_queue_waiting ON commerce_order_email_queue (handled_at, email)',
             'CREATE TABLE email_log (
                 email_log_id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER, recipient TEXT NOT NULL,
                 subject TEXT NOT NULL, message_class TEXT, status TEXT NOT NULL, error TEXT, created TEXT

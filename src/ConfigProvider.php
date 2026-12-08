@@ -19,6 +19,7 @@ use Contenir\Commerce\Model\Repository\ItemRepository;
 use Contenir\Commerce\Model\Repository\ItemVariantRepository;
 use Contenir\Commerce\Model\Repository\OrderItemRepository;
 use Contenir\Commerce\Model\Repository\OrderRepository;
+use Contenir\Commerce\Model\Repository\QueuedOrderEmailRepository;
 use Contenir\Commerce\Model\Repository\ShippingClassRepository;
 use Contenir\Commerce\Model\Repository\ShippingRateRepository;
 use Contenir\Commerce\Model\Repository\ShippingZoneCountryRepository;
@@ -27,11 +28,13 @@ use Contenir\Commerce\Model\Repository\VoucherRepository;
 use Contenir\Commerce\Order\CheckoutService;
 use Contenir\Commerce\Order\CompletionService;
 use Contenir\Commerce\Order\DirectChargeService;
+use Contenir\Commerce\Order\Email\OrderEmailQueue;
 use Contenir\Commerce\Order\Factory\CheckoutServiceFactory;
 use Contenir\Commerce\Order\Factory\CompletionServiceFactory;
 use Contenir\Commerce\Order\Factory\DirectChargeServiceFactory;
 use Contenir\Commerce\Order\Factory\FulfilmentServiceFactory;
 use Contenir\Commerce\Order\Factory\ItemInventoryFactory;
+use Contenir\Commerce\Order\Factory\OrderEmailQueueFactory;
 use Contenir\Commerce\Order\Factory\OrderManagerFactory;
 use Contenir\Commerce\Order\Factory\OrderPricingFactory;
 use Contenir\Commerce\Order\Factory\OrderStoreFactory;
@@ -86,6 +89,7 @@ final class ConfigProvider
                 OrderRepository::class               => RepositoryFactory::class,
                 OrderItemRepository::class           => RepositoryFactory::class,
                 EmailLogRepository::class            => RepositoryFactory::class,
+                QueuedOrderEmailRepository::class    => RepositoryFactory::class,
                 ShippingZoneRepository::class        => RepositoryFactory::class,
                 ShippingZoneCountryRepository::class => RepositoryFactory::class,
                 ShippingClassRepository::class       => RepositoryFactory::class,
@@ -95,6 +99,7 @@ final class ConfigProvider
                 CompletionService::class             => CompletionServiceFactory::class,
                 DirectChargeService::class           => DirectChargeServiceFactory::class,
                 FulfilmentService::class             => FulfilmentServiceFactory::class,
+                OrderEmailQueue::class               => OrderEmailQueueFactory::class,
                 OrderManager::class                  => OrderManagerFactory::class,
                 OrderStore::class                    => OrderStoreFactory::class,
                 ItemInventory::class                 => ItemInventoryFactory::class,
